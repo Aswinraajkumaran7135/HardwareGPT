@@ -6,8 +6,10 @@ Security invariants enforced by this module:
 3. Legitimate sysfs symlinks (e.g. ``/sys/class/dmi/id/...`` -> ``/sys/devices/virtual/dmi/id/...``)
    are resolved via ``realpath`` and verified to stay within approved roots and retain
    the expected attribute filename.
-4. Reads are strictly bounded to ``MAX_READ_BYTES``.
-5. Device nodes such as ``/dev/dxg`` support presence/character-device checks only and are
+4. Check-then-open TOCTOU races on the target file are mitigated via ``O_NOFOLLOW`` +
+   ``os.fstat(fd)`` regular-file verification in a custom opener.
+5. Reads are strictly bounded to ``MAX_SYSFS_READ_BYTES``.
+6. Device nodes such as ``/dev/dxg`` support presence/character-device checks only and are
    never opened or read.
 """
 
@@ -148,6 +150,25 @@ def _is_within_allowed_roots(resolved: Path, roots: tuple[str, ...]) -> bool:
     return False
 
 
+def _nofollow_regular_file_opener(path: str, flags: int) -> int:
+    """Open canonical path atomically without following final-component symlinks."""
+    safe_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = os.open(path, safe_flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PathSecurityError("Target hardware path is not a regular file.")
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
 class ApprovedPathReader:
     """Reads only explicitly approved sysfs attributes and checks approved device nodes."""
 
@@ -256,7 +277,7 @@ class ApprovedPathReader:
                     f"Resolved path for {path_id!r} references forbidden identifier."
                 )
 
-            with open(resolved, "rb") as fh:
+            with open(resolved, "rb", opener=_nofollow_regular_file_opener) as fh:
                 raw_bytes = fh.read(spec.max_bytes + 1)
         except FileNotFoundError:
             return PathReadResult(

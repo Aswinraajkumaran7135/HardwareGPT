@@ -1,21 +1,25 @@
 # HardwareGPT Progress Log
 
 ## Phase 1 — Foundation, Security Engine & Basic Telemetry
-- **Baseline Commit:** `e7e1990`
-- **Deliverables:** Modular `hardwaregpt` package, `CommandRunner` with `ALLOWED_COMMANDS` and `shell=False`, Pydantic v2 models, `environment`/`cpu`/`memory`/`storage` inspectors, CLI (`--json`, `--section`), documentation, and `37/37` passing baseline tests.
+- **Commit:** `e7e1990`
+- **Summary:** Core package structure, `CommandRunner` (`shell=False`, allow-list), Pydantic v2 models, `environment`/`cpu`/`memory`/`storage` inspectors, CLI, documentation, and `37/37` passing baseline tests.
 
 ## Phase 2 — Advanced Hardware Inspection
+- **Commit:** `d281d8a`
+- **Summary:** Editable `.venv` installation, `ApprovedPathReader`, single-pass sanitized `lshw`, `gpu`/`memory_advanced`/`motherboard`/`bios` inspectors, WSL2 vs physical hardware boundary handling, privacy filtering, and `68/68` passing tests.
+
+## Phase 3 — Advanced Security and Privilege Management
 - **Target Environment:** WSL2 Ubuntu (`/home/dell/HardwareGPT`), Python 3.14.4 (`.venv`)
 - **Completed Tasks:**
-  1. **Editable Package Setup:** Updated `pyproject.toml` with `setuptools` build backend and `hardwaregpt` console script; installed editable in `.venv` (`hardwaregpt` and `python -m hardwaregpt` run without `PYTHONPATH`).
-  2. **Security & Privacy Hardening:**
-     - Extended `CommandRunner` with bounded `max_output_bytes`, `CommandOutputLimitError`, `CommandUnavailableError`, sensitive-command stderr suppression, and individually approved optional paths (`/usr/sbin/dmidecode`, `/usr/bin/nvidia-smi`, `/usr/lib/wsl/lib/nvidia-smi`).
-     - Added `ApprovedPathReader` (`src/hardwaregpt/security/path_reader.py`) with fixed `path_id` registry, symlink containment validation, bounded reads, presence-only `/dev/dxg` checks, and strict exclusion of serial numbers, UUIDs, MAC addresses, and asset tags.
-  3. **Extended Models & Shared Parser:**
-     - Added `GpuDeviceInfo`, `GpuInfo`, `MemoryModuleInfo`, `AdvancedMemoryInfo`, `MotherboardInfo`, `BiosInfo`, `wsl_paravirtualized` and `virtual_machine` scopes, availability statuses, and `null`-valued unknown numeric fields.
-     - Added `src/hardwaregpt/inspectors/lshw_common.py` for single-pass transient `lshw` sanitization shared across Phase 2 inspectors.
-  4. **New Inspectors & Selective CLI:**
-     - Implemented `gpu.py`, `memory_advanced.py`, `motherboard.py`, and `bios.py`.
-     - Updated `cli.py` with `--section {all,env,cpu,memory,storage,gpu,motherboard,bios}` and selective execution for single-section queries.
-  5. **Testing & Verification:**
-     - Preserved all 37 baseline tests unchanged and added Phase 2 security, mocked native Linux, privacy-leakage, and capability-aware live WSL2 integration tests.
+  1. **Security Audit & Subprocess Hardening:**
+     - Upgraded `CommandRunner` (`command_runner.py`) to enforce `max_output_bytes` during execution via non-blocking `Popen` + `selectors` streaming reads, terminate process groups cleanly via `start_new_session=True` + `os.killpg` (without `preexec_fn`), cap concurrency with `BoundedSemaphore`, and disable automatic retries.
+  2. **Filesystem & TOCTOU Hardening:**
+     - Strengthened `ApprovedPathReader` (`path_reader.py`) with `O_NOFOLLOW | O_CLOEXEC` and `os.fstat(fd)` regular-file validation to prevent check-then-open symlink swaps and FIFO blocking.
+  3. **Least-Privilege Policy & Structured Audit Logging:**
+     - Added `PrivilegePolicy` (`security/privilege.py`) defining `unprivileged_read_only`, `restricted_privileged`, and `prohibited` tiers and rejecting root execution or escalation.
+     - Added `SecurityAuditLogger` (`security/audit_log.py`) recording bounded, ephemeral in-memory events with automatic UUID/MAC/secret redaction.
+     - Documented future narrowly scoped privileged helper architecture in `docs/architecture.md` without implementing or activating any privileged service.
+  4. **Strict Tool Registry & Deterministic Dispatcher:**
+     - Implemented immutable `TOOL_REGISTRY` (`src/hardwaregpt/tools/registry.py`) covering 9 tools with strict `extra="forbid"`, `strict=True` Pydantic input schemas and availability checks.
+     - Implemented `ToolDispatcher` (`src/hardwaregpt/tools/dispatcher.py`) with static `MappingProxyType` handler dispatch, payload byte/depth limits, policy-override rejection, and sanitized error responses.
+     - Added `--list-tools` CLI flag (`cli.py`) and comprehensive Phase 3 security/dispatcher tests (`tests/test_security_phase3.py`, `tests/test_tools_dispatcher.py`).

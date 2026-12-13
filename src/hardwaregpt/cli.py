@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -32,6 +33,7 @@ from hardwaregpt.models import (
 )
 from hardwaregpt.security.command_runner import CommandRunner
 from hardwaregpt.security.path_reader import ApprovedPathReader
+from hardwaregpt.tools.registry import get_tool_catalog
 
 
 def _fmt_gib(num_bytes: int) -> str:
@@ -338,6 +340,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="Select which inspection section to display (text mode).",
     )
+    parser.add_argument(
+        "--list-tools",
+        action="store_true",
+        help="List registered Phase 3 hardware tools, permissions, timeouts, and availability.",
+    )
     return parser
 
 
@@ -345,6 +352,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.list_tools:
+        catalog = get_tool_catalog(
+            runner=CommandRunner(verify_executables=False),
+            path_reader=ApprovedPathReader(),
+        )
+        if args.json:
+            print(json.dumps([item.model_dump(mode="json") for item in catalog], indent=2))
+        else:
+            print("HardwareGPT - Registered Tools (Phase 3)")
+            print("=" * 64)
+            for item in catalog:
+                print(
+                    f"  - {item.tool_id} [{item.availability}] "
+                    f"perm={item.required_permission} timeout={item.timeout_seconds:.1f}s"
+                )
+                print(f"    {item.description}")
+        return 0
 
     if args.json or args.section == "all":
         snapshot = collect_hardware_snapshot()

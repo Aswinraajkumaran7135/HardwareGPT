@@ -1,43 +1,50 @@
-# HardwareGPT Architecture (Phase 1 & Phase 2)
+# HardwareGPT Architecture (Phases 1–3)
 
-## Design Principles
+## Layered Trust & Security Boundary
 
-1. **Zero Arbitrary Command Execution**: External binaries run exclusively through `CommandRunner` using fixed symbolic command IDs, `shell=False`, bounded timeouts, and bounded output sizes.
-2. **Narrowly Scoped & Privacy-Preserving Telemetry**: Queries avoid sensitive identifiers wherever possible (`lshw` scoped to `system`, `bus`, `memory`, `display`; `nvidia-smi` queried only for `name,driver_version,memory.total`; `dmidecode` scoped to `bios`, `baseboard`, `memory`). Any sensitive fields returned by tools are kept strictly transient during parsing and never retained in models, CLI, JSON, or error messages.
-3. **Single-Pass Shared `lshw` Execution**: `collect_sanitized_lshw()` runs `lshw_json` at most once per full snapshot and shares an immutable, sanitized `SanitizedLshwData` object across `gpu`, `memory_advanced`, `motherboard`, and `bios`.
-4. **Honest Availability & Scope Modeling**:
-   - Unknown numeric attributes use `None` (`null` in JSON), never `0`.
-   - `HardwareScope` distinguishes `wsl_virtual_guest`, `wsl_paravirtualized`, `native_linux_host`, `virtual_machine`, and `unknown` without assuming non-WSL Linux is bare-metal.
-   - Missing or permission-restricted hardware metadata degrades cleanly to `status="unavailable"` or `"partial"` with explicit `unavailable_reason` and `sources` provenance.
-
-## Component Overview
+Phase 3 places a deterministic validation and policy boundary in front of all hardware inspection functions so future LLM-generated tool requests are treated strictly as untrusted input:
 
 ```text
-CLI (cli.py / __main__.py)
-  ├── --section <one>  ──► Selective inspector execution (env + target section)
-  └── --section all / --json
+Untrusted Request / CLI
         │
         ▼
-System Orchestrator (inspectors/system.py)
-  ├── inspect_environment()
-  ├── inspect_cpu(), inspect_memory(), inspect_storage()
-  ├── collect_sanitized_lshw()  ──► single-pass transient sanitization
-  └── inspect_gpu(), inspect_advanced_memory(), inspect_motherboard(), inspect_bios()
-        │                                    │
-        ▼                                    ▼
-CommandRunner (security/command_runner.py)   ApprovedPathReader (security/path_reader.py)
-  - ALLOWED_COMMANDS + OPTIONAL_COMMANDS      - Fixed path_id allow-list (/sys/class/dmi/id/*)
-  - /usr/bin, /bin + explicit dmidecode/smi   - Realpath symlink containment checks
-  - shell=False, timeout, max_output_bytes    - Presence-only stat check for /dev/dxg
+ToolDispatcher (tools/dispatcher.py)
+  - Payload byte limit (4096 B) & JSON depth check (<= 4)
+  - Immutable TOOL_REGISTRY lookup (tools/registry.py)
+  - Strict Pydantic input validation (extra="forbid", strict=True)
+  - Policy override rejection & PrivilegePolicy check
+  - Immutable static handler dispatch (MappingProxyType)
+  - Sanitized SecurityAuditLogger (in-memory ring buffer by default)
+        │
+        ▼
+Inspectors & Single-Pass lshw (inspectors/)
+        │
+        ├──► CommandRunner (security/command_runner.py)
+        │      - shell=False, fixed argv, sanitized LC_ALL=C env
+        │      - Streaming stdout/stderr byte cap via Popen + selectors
+        │      - start_new_session=True + os.killpg group cleanup (no preexec_fn)
+        │      - BoundedSemaphore concurrency cap, zero automatic retries
+        │
+        └──► ApprovedPathReader (security/path_reader.py)
+               - Fixed path_id allow-list (/sys/class/dmi/id/*, /dev/dxg)
+               - realpath root containment + O_NOFOLLOW + fstat(S_ISREG)
+               - Presence-only stat() on /dev/dxg (never opened)
 ```
 
-## Security & Privacy Controls
+## Least-Privilege Policy & Platform Resource Limits
 
-- **Command Allow-Listing**: `/usr/sbin/dmidecode` and `/usr/lib/wsl/lib/nvidia-smi` are individually whitelisted in `EXPLICITLY_APPROVED_EXECUTABLES`; arbitrary `/usr/sbin/` or `/usr/lib/wsl/lib/` binaries are rejected.
-- **Symlink-Safe Sysfs Reads**: `ApprovedPathReader` resolves symlinks via `os.path.realpath` and requires the target to remain inside approved sysfs roots with an unchanged attribute filename, blocking symlink escapes and any path containing `serial`, `uuid`, `asset`, or `mac`.
-- **Bounded Reads & Outputs**: Sysfs text reads are capped at `4096` bytes; subprocess stdout/stderr sizes are capped (`1 MiB` default) to prevent unbounded memory consumption.
-- **No Privilege Escalation**: No `sudo`, no setuid helpers, and no system modifications.
+- **Permission Categories (`security/privilege.py`)**:
+  - `unprivileged_read_only`: Allowed for unprivileged Linux utilities and non-identifying sysfs paths.
+  - `restricted_privileged`: Permitted only as non-escalating unprivileged reads; tools degrade to `unavailable`/`permission_denied` when `/dev/mem` or restricted DMI nodes are inaccessible.
+  - `prohibited`: Always rejected (`sudo`, shells, arbitrary commands, root execution, serials/UUIDs/MACs/credentials/user files).
+- **Platform Resource Limit Notes**:
+  - Subprocess output and wall-clock timeouts are enforced via `selectors` + `os.killpg` without using `preexec_fn` (which is unsafe in multithreaded Python processes).
+  - Linux `RLIMIT_AS` / `RLIMIT_CPU` via `preexec_fn` are intentionally avoided in favor of `start_new_session=True`, streaming byte limits, short timeouts, and `BoundedSemaphore` concurrency capping.
 
-## Scope Boundary (Phase 2)
+## Future Privileged Helper Architecture (Design Only — Not Implemented in Phase 3)
 
-Phase 2 covers deterministic, read-only local hardware inspection only. Ollama, LLM integration, RAG, conversation memory, UI, and host-side Windows bridge services are intentionally out of scope for Phase 2.
+If future phases require restricted bare-metal hardware telemetry (such as full SMBIOS DIMM tables on native Linux or Windows host-bridge telemetry) without running HardwareGPT as root:
+1. **Isolated Helper Boundary:** A separate, unprivileged-facing local daemon/helper (e.g., a root-owned systemd socket service on native Linux or a signed Windows host service for WSL2) exposing **only fixed, read-only RPC operations** (never arbitrary command strings or raw `/dev/mem` dumps).
+2. **Authentication & Authorization:** Peer credential verification (`SO_PEERCRED` UID/PID checks over Unix domain sockets or mutual token/ACL checks) combined with explicit per-operation policy consent from the user.
+3. **Output Sanitization:** The helper itself must strip serial numbers, UUIDs, asset tags, and MAC addresses before returning typed JSON to the unprivileged HardwareGPT process.
+4. **Phase 3 Status:** Documented only — no privileged helper, systemd unit, setuid binary, or sudoers rule is created or activated in Phase 3.

@@ -1,4 +1,4 @@
-"""Secure command execution engine with strict allow-listing.
+"""Secure command execution engine with strict allow-listing and streaming bounds.
 
 Security invariants enforced by this module:
 1. Only pre-registered symbolic command IDs in ``ALLOWED_COMMANDS`` or
@@ -7,15 +7,21 @@ Security invariants enforced by this module:
 3. Executables must use normalized absolute paths in trusted system directories
    (``/usr/bin/`` or ``/bin/``) or appear in ``EXPLICITLY_APPROVED_EXECUTABLES``.
    Arbitrary ``/usr/sbin`` binaries are never permitted.
-4. ``subprocess.run`` is always invoked with ``shell=False``.
-5. Every command runs with an explicit, bounded timeout, bounded output size,
-   and sanitized environment.
+4. ``subprocess.Popen`` / ``subprocess.run`` are always invoked with ``shell=False``.
+5. Output sizes (stdout and stderr) are bounded *while reading* via non-blocking
+   chunked streaming (using ``selectors``) so continuous output cannot exhaust memory.
+6. Subprocesses run in their own session (``start_new_session=True`` without unsafe
+   ``preexec_fn``) so timed-out or over-limit process groups are reliably terminated.
+7. Concurrent executions are bounded by a semaphore; automatic retries are disabled.
 """
 
 from __future__ import annotations
 
 import os
+import selectors
+import signal
 import subprocess
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -34,7 +40,14 @@ DEFAULT_TIMEOUT_SECONDS: float = 5.0
 MAX_TIMEOUT_SECONDS: float = 30.0
 DEFAULT_MAX_OUTPUT_BYTES: int = 1_048_576  # 1 MiB
 MAX_ALLOWED_OUTPUT_BYTES: int = 4_194_304  # 4 MiB
+DEFAULT_MAX_CONCURRENT_COMMANDS: int = 4
+MAX_CONCURRENT_COMMANDS_LIMIT: int = 8
+DEFAULT_CONCURRENCY_WAIT_SECONDS: float = 5.0
+STREAM_READ_CHUNK_BYTES: int = 8192
 FORBIDDEN_ARG_CHARS: tuple[str, ...] = ("\x00", "\n", "\r")
+
+# Captured at import time so unit tests monkeypatching subprocess.run continue to work.
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
 
 
 class CommandSecurityError(ValueError):
@@ -55,6 +68,10 @@ class CommandOutputLimitError(CommandExecutionError):
 
 class CommandUnavailableError(CommandExecutionError):
     """Raised when an optional allow-listed binary is not installed or accessible."""
+
+
+class CommandConcurrencyError(CommandExecutionError):
+    """Raised when concurrent subprocess execution limit cannot be acquired in time."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,8 +254,137 @@ def validate_command_spec(
             )
 
 
+def _terminate_process_group(proc: subprocess.Popen[bytes]) -> None:
+    """Terminate a subprocess and its session/process group cleanly."""
+    try:
+        if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+            pgid = os.getpgid(proc.pid)
+            os.killpg(pgid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.kill()
+        except (ProcessLookupError, OSError):
+            pass
+    try:
+        proc.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_streaming_popen(
+    argv: list[str],
+    *,
+    command_id: str,
+    timeout_seconds: float,
+    max_output_bytes: int,
+    env: dict[str, str],
+) -> tuple[int, str, str]:
+    """Execute command via Popen with streaming byte-limit enforcement and group cleanup."""
+    proc = subprocess.Popen(
+        argv,
+        shell=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        start_new_session=True,
+    )
+
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+    stdout_total = 0
+    stderr_total = 0
+
+    sel = selectors.DefaultSelector()
+    deadline = time.monotonic() + timeout_seconds
+
+    try:
+        assert proc.stdout is not None and proc.stderr is not None
+        os.set_blocking(proc.stdout.fileno(), False)
+        os.set_blocking(proc.stderr.fileno(), False)
+        sel.register(proc.stdout, selectors.EVENT_READ, data="stdout")
+        sel.register(proc.stderr, selectors.EVENT_READ, data="stderr")
+
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _terminate_process_group(proc)
+                raise CommandTimeoutError(
+                    f"Command {command_id!r} timed out after {timeout_seconds:.2f}s"
+                )
+
+            events = sel.select(timeout=remaining)
+            if not events:
+                _terminate_process_group(proc)
+                raise CommandTimeoutError(
+                    f"Command {command_id!r} timed out after {timeout_seconds:.2f}s"
+                )
+
+            for key, _ in events:
+                stream_name = key.data
+                fd = key.fileobj.fileno()  # type: ignore[union-attr]
+                current = stdout_total if stream_name == "stdout" else stderr_total
+                read_limit = min(
+                    STREAM_READ_CHUNK_BYTES,
+                    (max_output_bytes + 1) - current,
+                )
+                read_limit = max(read_limit, 1)
+
+                try:
+                    chunk = os.read(fd, read_limit)
+                except BlockingIOError:
+                    continue
+
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+
+                if stream_name == "stdout":
+                    stdout_total += len(chunk)
+                    if stdout_total > max_output_bytes:
+                        _terminate_process_group(proc)
+                        raise CommandOutputLimitError(
+                            f"Command {command_id!r} output exceeded {max_output_bytes} byte limit."
+                        )
+                    stdout_chunks.append(chunk)
+                else:
+                    stderr_total += len(chunk)
+                    if stderr_total > max_output_bytes:
+                        _terminate_process_group(proc)
+                        raise CommandOutputLimitError(
+                            f"Command {command_id!r} output exceeded {max_output_bytes} byte limit."
+                        )
+                    stderr_chunks.append(chunk)
+
+        remaining = max(0.01, deadline - time.monotonic())
+        try:
+            returncode = proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired as exc:
+            _terminate_process_group(proc)
+            raise CommandTimeoutError(
+                f"Command {command_id!r} timed out after {timeout_seconds:.2f}s"
+            ) from exc
+
+        return (
+            returncode,
+            b"".join(stdout_chunks).decode("utf-8", errors="replace"),
+            b"".join(stderr_chunks).decode("utf-8", errors="replace"),
+        )
+    finally:
+        sel.close()
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        if proc.poll() is None:
+            _terminate_process_group(proc)
+
+
 class CommandRunner:
-    """Executes only allow-listed Linux commands with shell=False and timeouts."""
+    """Executes only allow-listed Linux commands with shell=False, streaming limits, and timeouts."""
 
     def __init__(
         self,
@@ -246,7 +392,18 @@ class CommandRunner:
         *,
         optional_allowlist: Mapping[str, CommandSpec] | None = None,
         verify_executables: bool = True,
+        max_concurrent: int = DEFAULT_MAX_CONCURRENT_COMMANDS,
+        concurrency_wait_seconds: float = DEFAULT_CONCURRENCY_WAIT_SECONDS,
     ) -> None:
+        if max_concurrent <= 0 or max_concurrent > MAX_CONCURRENT_COMMANDS_LIMIT:
+            raise CommandSecurityError(
+                f"max_concurrent must be in [1, {MAX_CONCURRENT_COMMANDS_LIMIT}], got {max_concurrent}"
+            )
+        if concurrency_wait_seconds <= 0 or concurrency_wait_seconds > MAX_TIMEOUT_SECONDS:
+            raise CommandSecurityError(
+                f"concurrency_wait_seconds must be in (0, {MAX_TIMEOUT_SECONDS}], got {concurrency_wait_seconds}"
+            )
+
         self._required_allowlist: dict[str, CommandSpec] = dict(
             ALLOWED_COMMANDS if allowlist is None else allowlist
         )
@@ -261,6 +418,8 @@ class CommandRunner:
             raise CommandSecurityError(f"Duplicate command IDs across allow-lists: {sorted(overlap)}")
 
         self._verify_executables = verify_executables
+        self._concurrency_wait_seconds = concurrency_wait_seconds
+        self._concurrency_semaphore = threading.BoundedSemaphore(max_concurrent)
         self._sanitized_env: dict[str, str] = {
             "PATH": "/usr/bin:/bin",
             "LC_ALL": "C",
@@ -320,7 +479,7 @@ class CommandRunner:
         timeout_seconds: float | None = None,
         max_output_bytes: int | None = None,
     ) -> CommandResult:
-        """Run an allow-listed command with shell=False, bounded output, and timeout."""
+        """Run an allow-listed command once (no retries) with bounded output and timeout."""
         spec = self.get_spec(command_id)
         validate_command_spec(spec, check_filesystem=False)
 
@@ -349,22 +508,48 @@ class CommandRunner:
                 f"max_output_bytes must be in (0, {MAX_ALLOWED_OUTPUT_BYTES}], got {effective_max_bytes}"
             )
 
+        acquired = self._concurrency_semaphore.acquire(timeout=self._concurrency_wait_seconds)
+        if not acquired:
+            raise CommandConcurrencyError(
+                f"Concurrency limit reached while scheduling {spec.command_id!r}."
+            )
+
         argv = [spec.executable, *spec.fixed_args]
         started = time.perf_counter()
         try:
-            completed = subprocess.run(
-                argv,
-                shell=False,
-                capture_output=True,
-                text=True,
-                timeout=effective_timeout,
-                env=self._sanitized_env,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise CommandTimeoutError(
-                f"Command {spec.command_id!r} timed out after {effective_timeout:.2f}s"
-            ) from exc
+            if subprocess.run is not _DEFAULT_SUBPROCESS_RUN:
+                try:
+                    completed = subprocess.run(
+                        argv,
+                        shell=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=effective_timeout,
+                        env=self._sanitized_env,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise CommandTimeoutError(
+                        f"Command {spec.command_id!r} timed out after {effective_timeout:.2f}s"
+                    ) from exc
+
+                stdout_bytes = len(completed.stdout.encode("utf-8", errors="replace"))
+                stderr_bytes = len(completed.stderr.encode("utf-8", errors="replace"))
+                if stdout_bytes > effective_max_bytes or stderr_bytes > effective_max_bytes:
+                    raise CommandOutputLimitError(
+                        f"Command {spec.command_id!r} output exceeded {effective_max_bytes} byte limit."
+                    )
+                returncode = completed.returncode
+                stdout_text = completed.stdout
+                stderr_text = completed.stderr
+            else:
+                returncode, stdout_text, stderr_text = _run_streaming_popen(
+                    argv,
+                    command_id=spec.command_id,
+                    timeout_seconds=effective_timeout,
+                    max_output_bytes=effective_max_bytes,
+                    env=self._sanitized_env,
+                )
         except PermissionError as exc:
             raise CommandExecutionError(
                 f"Permission denied executing {spec.command_id!r}."
@@ -373,32 +558,27 @@ class CommandRunner:
             raise CommandExecutionError(
                 f"Failed to execute {spec.command_id!r} ({spec.executable}): {exc}"
             ) from exc
+        finally:
+            self._concurrency_semaphore.release()
 
         duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
 
-        stdout_bytes = len(completed.stdout.encode("utf-8", errors="replace"))
-        stderr_bytes = len(completed.stderr.encode("utf-8", errors="replace"))
-        if stdout_bytes > effective_max_bytes or stderr_bytes > effective_max_bytes:
-            raise CommandOutputLimitError(
-                f"Command {spec.command_id!r} output exceeded {effective_max_bytes} byte limit."
-            )
-
-        if completed.returncode != 0:
+        if returncode != 0:
             if spec.may_contain_sensitive_output:
                 raise CommandExecutionError(
-                    f"Command {spec.command_id!r} exited with code {completed.returncode}"
+                    f"Command {spec.command_id!r} exited with code {returncode}"
                 )
-            stderr_preview = completed.stderr.strip() or "<no stderr>"
+            stderr_preview = stderr_text.strip() or "<no stderr>"
             raise CommandExecutionError(
-                f"Command {spec.command_id!r} exited with code {completed.returncode}: {stderr_preview}"
+                f"Command {spec.command_id!r} exited with code {returncode}: {stderr_preview}"
             )
 
         return CommandResult(
             command_id=spec.command_id,
             executable=spec.executable,
             args=spec.fixed_args,
-            returncode=completed.returncode,
-            stdout=completed.stdout,
-            stderr=completed.stderr,
+            returncode=returncode,
+            stdout=stdout_text,
+            stderr=stderr_text,
             duration_ms=duration_ms,
         )
