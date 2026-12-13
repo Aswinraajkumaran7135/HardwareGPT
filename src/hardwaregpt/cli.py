@@ -20,6 +20,10 @@ from hardwaregpt.inspectors.system import (
     PHASE2_WSL2_LIMITATIONS,
     collect_hardware_snapshot,
 )
+from hardwaregpt.llm.benchmark import run_benchmark_suite
+from hardwaregpt.llm.client import OllamaClient, OllamaClientError
+from hardwaregpt.llm.config import LLMConfig
+from hardwaregpt.llm.prompts import HARDWAREGPT_SYSTEM_PROMPT
 from hardwaregpt.models import (
     AdvancedMemoryInfo,
     BiosInfo,
@@ -368,6 +372,36 @@ def build_parser() -> argparse.ArgumentParser:
         default="standard",
         help="Select output view mode (default: standard).",
     )
+    parser.add_argument(
+        "--llm-status",
+        action="store_true",
+        help="Check local Ollama server connectivity and version.",
+    )
+    parser.add_argument(
+        "--llm-models",
+        action="store_true",
+        help="List locally installed Ollama models.",
+    )
+    parser.add_argument(
+        "--llm-info",
+        action="store_true",
+        help="Display metadata, license, and capabilities for the selected Ollama model.",
+    )
+    parser.add_argument(
+        "--llm-test",
+        action="store_true",
+        help="Run a single short local Ollama inference test using the trusted system prompt.",
+    )
+    parser.add_argument(
+        "--llm-benchmark",
+        action="store_true",
+        help="Run the sequential local LLM benchmark and tool-calling compatibility probe.",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Select approved local Ollama model tag for LLM commands (default: qwen2.5:3b).",
+    )
     return parser
 
 
@@ -449,10 +483,169 @@ def _collect_selective_for_normalized(
     )
 
 
+def _run_llm_cli_command(args: argparse.Namespace) -> int:
+    try:
+        cfg = LLMConfig(model=args.model) if args.model is not None else LLMConfig()
+    except ValueError as exc:
+        print(f"Invalid LLM configuration: {exc}", file=sys.stderr)
+        return 2
+
+    client = OllamaClient(config=cfg)
+
+    if args.llm_status:
+        healthy, version, err = client.check_health()
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "healthy": healthy,
+                        "endpoint": cfg.endpoint,
+                        "version": version,
+                        "error": err,
+                    },
+                    indent=2,
+                )
+            )
+        elif healthy:
+            print(f"Ollama Status: ONLINE (endpoint={cfg.endpoint}, version={version})")
+        else:
+            print(f"Ollama Status: OFFLINE ({err})")
+        return 0 if healthy else 1
+
+    if args.llm_models:
+        try:
+            models = client.list_models()
+        except OllamaClientError as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+            else:
+                print(f"Ollama Error: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps([m.model_dump(mode="json") for m in models], indent=2))
+        else:
+            print(f"Local Ollama Models ({len(models)} installed)")
+            print("=" * 56)
+            for m in models:
+                size_disp = _fmt_gib(m.size_bytes) if m.size_bytes is not None else "Unknown"
+                print(
+                    f"  - {m.name} (params={m.parameter_size or 'N/A'}, "
+                    f"quant={m.quantization_level or 'N/A'}, size={size_disp})"
+                )
+        return 0
+
+    if args.llm_info:
+        try:
+            info = client.get_model_info(cfg.model)
+        except OllamaClientError as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+            else:
+                print(f"Ollama Error: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(info.model_dump_json(indent=2))
+        else:
+            print(f"Ollama Model Info: {info.name}")
+            print("=" * 56)
+            print(f"  Family:        {info.family or 'Unknown'}")
+            print(f"  Parameters:    {info.parameter_size or 'Unknown'}")
+            print(f"  Quantization:  {info.quantization_level or 'Unknown'}")
+            print(f"  Context Limit: {info.context_length or 'Unknown'}")
+            print(f"  Capabilities:  {', '.join(info.capabilities) if info.capabilities else 'None'}")
+            print(f"  License:       {info.license or 'Unknown'}")
+        return 0
+
+    if args.llm_test:
+        resp = client.generate(
+            "Respond in one concise sentence confirming you are ready as a read-only Linux hardware assistant.",
+            system=HARDWAREGPT_SYSTEM_PROMPT,
+            keep_alive=0,
+        )
+        if args.json:
+            print(resp.model_dump_json(indent=2))
+        elif resp.ok:
+            tps = resp.metrics.tokens_per_second if resp.metrics else None
+            wall = resp.metrics.total_wall_ms if resp.metrics else None
+            print(f"Model: {resp.model} (wall={wall} ms, tok/s={tps})")
+            print(f"Response: {resp.content}")
+        else:
+            print(
+                f"Ollama Inference Error: {resp.error.code if resp.error else 'Error'}: "
+                f"{resp.error.message if resp.error else 'Unknown failure'}",
+                file=sys.stderr,
+            )
+        return 0 if resp.ok else 1
+
+    if args.llm_benchmark:
+        healthy, _ver, err = client.check_health()
+        if not healthy:
+            if args.json:
+                print(json.dumps({"ok": False, "error": err}, indent=2))
+            else:
+                print(f"Ollama Error: {err}", file=sys.stderr)
+            return 1
+        report = run_benchmark_suite(client)
+        if args.json:
+            print(report.model_dump_json(indent=2))
+        else:
+            print(f"HardwareGPT Ollama Benchmark ({report.model})")
+            print("=" * 64)
+            print(
+                f"  Context={report.num_ctx}, Predict={report.num_predict}, Temp={report.temperature}"
+            )
+            print(
+                f"  Mem Avail (before -> after): {report.mem_available_mb_before} MiB -> "
+                f"{report.mem_available_mb_after} MiB"
+            )
+            print(
+                f"  Swap Used (before -> after): {report.swap_used_mb_before} MiB -> "
+                f"{report.swap_used_mb_after} MiB"
+            )
+            print(
+                f"  Avg tok/s={report.avg_tokens_per_second}, Avg TTFT={report.avg_ttft_ms} ms, "
+                f"JSON pass={report.json_success_rate}%"
+            )
+            for c in report.cases:
+                print(
+                    f"  - [{ 'PASS' if c.ok else 'FAIL' }] {c.case_id}: "
+                    f"wall={c.wall_ms}ms, ttft={c.ttft_ms}ms, tok/s={c.tokens_per_second}, "
+                    f"eval={c.eval_count}, prompt={c.prompt_eval_count}"
+                )
+            if report.tool_probe_cases:
+                print("  Tool-Calling Compatibility Probe (Non-Executing):")
+                for p in report.tool_probe_cases:
+                    names = [t.name for t in p.proposed_tools]
+                    print(
+                        f"    - [{ 'PASS' if p.passed_expectation else 'FAIL' }] {p.probe_id}: "
+                        f"proposed={names}"
+                    )
+        return 0
+
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    llm_flags = (
+        args.llm_status,
+        args.llm_models,
+        args.llm_info,
+        args.llm_test,
+        args.llm_benchmark,
+    )
+    llm_count = sum(1 for flag in llm_flags if flag)
+    if llm_count > 1:
+        parser.error("Only one --llm-* command may be specified at a time.")
+    if llm_count == 1 and (
+        args.list_tools or args.view != "standard" or args.section != "all"
+    ):
+        parser.error("--llm-* commands cannot be combined with --list-tools, --view, or --section.")
+    if llm_count == 0 and args.model is not None:
+        parser.error("--model can only be used with --llm-* commands.")
 
     if args.list_tools and (args.view != "standard" or args.section != "all"):
         parser.error("--list-tools cannot be combined with --view or --section.")
@@ -463,6 +656,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except PrivilegeViolationError as exc:
         print(f"Security policy violation: {exc}", file=sys.stderr)
         return 1
+
+    if llm_count == 1:
+        return _run_llm_cli_command(args)
 
     if args.list_tools:
         catalog = get_tool_catalog(

@@ -6,36 +6,46 @@ HardwareGPT is a modular, security-first Python assistant for inspecting Linux h
 - **Phase 2**: Editable installation, `ApprovedPathReader`, single-pass sanitized `lshw`, GPU detection, advanced RAM slot inspection, motherboard & BIOS inspection, and privacy filtering.
 - **Phase 3**: Untrusted-input security boundary (`TOOL_REGISTRY`, `ToolDispatcher`), streaming subprocess bounds, `dir_fd` + `O_NOFOLLOW` sysfs reads, `PrivilegePolicy`, and ephemeral `SecurityAuditLogger`.
 - **Phase 4**: Deterministic hardware data normalization, binary/decimal/frequency/MT/s unit conversion, `EvidenceFact` provenance DAG, 10-capability assessment, deterministic non-LLM summaries, and a UTF-8 size-bounded `AIReadyResponseEnvelope` (`schema_version="1.0.0"`).
+- **Phase 5**: User-local Ollama integration (`http://127.0.0.1:11434`, `qwen2.5:3b` CPU inference), stdlib `http.client` security wrapper, conservative context budgeting, cross-unit conflict comparison, non-executing tool-calling probe, and LLM diagnostic CLI commands.
 
 ## Quick Start (WSL2 Ubuntu)
 
 ```bash
-# Existing Phase 1-3 CLI views (unchanged default behavior)
+# Existing Phase 1-4 hardware inspection commands (work offline without Ollama)
 .venv/bin/hardwaregpt
 .venv/bin/python -m hardwaregpt --json
 .venv/bin/hardwaregpt --section gpu
 .venv/bin/hardwaregpt --list-tools
-
-# Phase 4 views (all routed through PrivilegePolicy + ToolDispatcher)
 .venv/bin/hardwaregpt --view summary
 .venv/bin/hardwaregpt --view capabilities
-.venv/bin/hardwaregpt --view capabilities --json
 .venv/bin/hardwaregpt --view evidence
-.venv/bin/hardwaregpt --view evidence --json
 .venv/bin/hardwaregpt --view ai-envelope
-.venv/bin/hardwaregpt --section cpu --view capabilities
 
-# Run full automated test suite
+# Phase 5 local Ollama diagnostic & benchmark commands
+.venv/bin/hardwaregpt --llm-status
+.venv/bin/hardwaregpt --llm-models
+.venv/bin/hardwaregpt --llm-info --model qwen2.5:3b
+.venv/bin/hardwaregpt --llm-test
+.venv/bin/hardwaregpt --llm-benchmark
+
+# Run default automated test suite (mocked HTTP; Ollama not required)
 .venv/bin/pytest
+
+# Run opt-in live Ollama tests (requires local Ollama server + qwen2.5:3b)
+HARDWAREGPT_LIVE_OLLAMA=1 .venv/bin/pytest tests/test_ollama_live.py
 ```
 
-Note: `--list-tools` cannot be combined with `--view` (other than `standard`) or `--section` (other than `all`).
+Note: `--list-tools` and `--llm-*` commands cannot be combined with `--view` or `--section` (other than defaults).
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
 - [Data Schema & Units](docs/data_schema.md)
 - [Evidence & Provenance Model](docs/evidence_model.md)
+- [Ollama Setup](docs/ollama_setup.md)
+- [Model Selection](docs/model_selection.md)
+- [LLM Integration](docs/llm_integration.md)
+- [Benchmark Results](docs/benchmark_results.md)
 - [Security Controls](docs/security.md)
 - [Threat Model](docs/threat_model.md)
 - [Progress Log](docs/progress.md)

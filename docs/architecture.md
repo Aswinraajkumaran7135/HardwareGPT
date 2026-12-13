@@ -28,6 +28,13 @@ Normalization & Evidence Layer (normalization/)   [Phase 4]
   - capabilities.py: 10-item deterministic capability assessment
   - summary.py: deterministic non-LLM summary generator
   - envelope.py: AIReadyResponseEnvelope (v1.0.0, <= 64 KiB UTF-8 JSON)
+        │
+        ▼
+Local LLM Integration Layer (llm/)                [Phase 5 — Non-Executing]
+  - config.py: literal 127.0.0.1:11434, conservative 4096-ctx defaults
+  - prompts.py & context_budget.py: role separation & token/byte budgeting
+  - client.py: stdlib http.client (no redirects/proxies, wall-clock deadline)
+  - models.py & benchmark.py: strict responses, benchmarks, mock tool probe
 ```
 
 ## Least-Privilege Policy & Platform Resource Limits

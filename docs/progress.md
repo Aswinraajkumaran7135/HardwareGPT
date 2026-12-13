@@ -38,3 +38,12 @@
   3. **Capabilities, Summary & AI Envelope (`capabilities.py`, `summary.py`, `envelope.py`):** 10-capability assessment synchronized to valid `evidence`, deterministic non-LLM summary generator, and versioned `AIReadyResponseEnvelope` (`1.0.0`) enforcing a `65,536`-byte UTF-8 JSON budget via structural compaction.
   4. **Dispatcher & CLI Integration (`tools/dispatcher.py`, `cli.py`):** Added `ToolDispatcher.dispatch_normalized` / `dispatch_normalized_json` and `--view {standard,summary,evidence,capabilities,ai-envelope}` while preserving backward compatibility and Phase 3 security controls.
   5. **Documentation:** Added `docs/data_schema.md` and `docs/evidence_model.md` and updated `README.md`, `docs/architecture.md`, `docs/security.md`, `docs/threat_model.md`, and `docs/progress.md`.
+
+## Phase 5 — Ollama and Local LLM Integration
+- **Target Environment:** WSL2 Ubuntu (`/home/dell/HardwareGPT`), Ollama `0.40.22` (user-local in `/home/dell/.local/ollama`, `OLLAMA_MODELS=/mnt/d/.ollama_models`), `qwen2.5:3b` (`Q4_K_M`, `1.93 GB`)
+- **Completed Tasks:**
+  1. **Environment & Safe User-Local Install:** Verified `C:\` vs `D:\` host space (`C:\` ~4.13 GiB free vs `D:\` ~160 GiB free); downloaded and SHA-256 verified `ollama-linux-amd64.tar.zst` (`v0.40.22`), inspected 80 archive members, extracted user-locally via Python 3.14 `compression.zstd` without `sudo` or systemd, and pulled only `qwen2.5:3b` onto `D:\`.
+  2. **Cross-Unit Evidence Fix (`normalization/evidence.py`):** Normalized binary/decimal bytes and frequency dimensions (`1 GiB == 1024 MiB`, `1 GB == 1000 MB`, rounding-aware derived tolerance, `MHz` vs `MT/s` kept strictly separate).
+  3. **Local LLM Package (`src/hardwaregpt/llm/`):** Implemented `LLMConfig` (literal `127.0.0.1:11434`, `num_ctx=4096`, `temperature=0.1`, `num_predict=512`, `keep_alive="0s"`), strict Pydantic models (`models.py`), stdlib `http.client` `OllamaClient` (no proxies/redirects, wall-clock deadlines, `read1` streaming TTFT, bounded responses, strict duplicate-key/`NaN` rejection, `1` concurrent inference), `prompts.py`, `context_budget.py`, and `benchmark.py`.
+  4. **CLI & Testing:** Added `--llm-status`, `--llm-models`, `--llm-info`, `--llm-test`, `--llm-benchmark`, and `--model` to `cli.py`, plus mocked unit tests and opt-in `tests/test_ollama_live.py`.
+  5. **Live Benchmarking & Docs:** Verified live `qwen2.5:3b` CPU inference (`10.35 tok/s` avg, `100%` JSON validity, `4/4` non-executing tool-calling probe pass) and documented setup, model selection, integration, and results.

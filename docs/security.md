@@ -41,3 +41,10 @@ This document summarizes the implemented security boundaries, least-privilege co
 - **Semantic Prompt Injection Disclaimer:** String sanitization removes terminal/control formatting attacks but **does not eliminate semantic prompt injection**. Future LLM integration must treat `normalized_data` and `evidence` strictly as untrusted telemetry data and keep them separated from trusted system instructions (`data_trust_notice`).
 - **AI Response Size Bounding:** `AIReadyResponseEnvelope` enforces a `65,536`-byte UTF-8 serialized JSON cap using structural compaction (preserving valid JSON, acyclic `derived_from` references, `supporting_fact_ids`, and hardware scope limitations) rather than raw JSON truncation.
 - **Ephemeral Evidence:** Normalized hardware evidence is generated on demand and never persisted to disk by default.
+
+## 6. Local LLM Security Boundaries (Phase 5)
+
+- **A Local LLM Is Not Inherently Trustworthy or Secure:** Model outputs (text, structured JSON, or `ToolCallProposal` objects) are untrusted data. Valid JSON does not establish factual accuracy, and Phase 5 never executes model-generated commands, code, or tool requests.
+- **Strict Local-Only Loopback HTTP (`http.client`):** `OllamaClient` connects strictly to `http://127.0.0.1:11434` (literal IPv4, rejecting DNS `localhost`, remote hosts, credentials, redirects, proxies, and unapproved routes), enforcing total wall-clock deadlines, bounded streaming reads (`max_response_bytes`), strict duplicate-key/non-finite JSON rejection, 1-concurrent inference semaphore, zero automatic retries, and no cloud fallback (`OLLAMA_NO_CLOUD=1` on server).
+- **Localhost Caveat:** Binding Ollama to `127.0.0.1:11434` blocks external network interfaces, not other local processes running on the same host/WSL session.
+- **No Persistent Prompts/Conversations:** Prompts, hardware context payloads, and model responses are ephemeral in memory by default.
