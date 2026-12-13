@@ -1,0 +1,5 @@
+# Core runtime dependencies
+pydantic>=2.14.4
+
+# Test dependencies
+pytest>=9.2.0

@@ -1,0 +1,19 @@
+[project]
+name = "hardwaregpt"
+version = "0.1.0"
+description = "AI-Powered Linux Hardware Assistant (Phase 1: Secure Telemetry & WSL2 Boundary Modeling)"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "pydantic>=2.14.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-v"
