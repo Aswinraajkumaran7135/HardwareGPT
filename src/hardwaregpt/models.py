@@ -1,4 +1,4 @@
-"""Pydantic data models for HardwareGPT Phase 1 telemetry."""
+"""Pydantic data models for HardwareGPT telemetry (Phase 1 & Phase 2)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 HardwareScope = Literal[
     "wsl_virtual_guest",
+    "wsl_paravirtualized",
     "native_linux_host",
+    "virtual_machine",
     "unknown",
 ]
 
@@ -18,6 +20,19 @@ FilesystemClassification = Literal[
     "windows_host_drive",
     "virtual_or_wsl_runtime",
     "linux_filesystem",
+]
+
+AvailabilityStatus = Literal[
+    "available",
+    "partial",
+    "unavailable",
+]
+
+GpuAdapterKind = Literal[
+    "physical_gpu",
+    "wsl_paravirtualized_adapter",
+    "virtual_display_adapter",
+    "unknown",
 ]
 
 
@@ -133,8 +148,138 @@ class StorageInfo(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class GpuDeviceInfo(BaseModel):
+    """Sanitized GPU or display adapter record (never includes serials or UUIDs)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    vendor: str | None = None
+    pci_slot: str | None = None
+    pci_class: str | None = None
+    pci_ids: str | None = None
+    driver: str | None = None
+    driver_version: str | None = None
+    vram_total_mb: int | None = Field(default=None, ge=1)
+    adapter_kind: GpuAdapterKind
+    is_virtual_or_paravirtual: bool
+    scope: HardwareScope
+    source: str
+
+
+class GpuInfo(BaseModel):
+    """GPU and display adapter inspection result."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: AvailabilityStatus
+    physical_gpus: list[GpuDeviceInfo] = Field(default_factory=list)
+    virtual_or_paravirtual_adapters: list[GpuDeviceInfo] = Field(default_factory=list)
+    dxg_interface_present: bool = False
+    scope: HardwareScope
+    sources: list[str] = Field(default_factory=list)
+    unavailable_reason: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class MemoryModuleInfo(BaseModel):
+    """Sanitized physical RAM DIMM/slot metadata (no serial numbers or asset tags)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    slot: str | None = None
+    bank_locator: str | None = None
+    size_bytes: int | None = Field(default=None, ge=1)
+    memory_type: str | None = None
+    speed_mts: int | None = Field(default=None, ge=1)
+    configured_speed_mts: int | None = Field(default=None, ge=1)
+    form_factor: str | None = None
+    manufacturer: str | None = None
+    populated: bool | None = None
+
+
+class AdvancedMemoryInfo(BaseModel):
+    """Physical RAM slot, type, speed, and capacity metadata where accessible."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: AvailabilityStatus
+    slots_total: int | None = Field(default=None, ge=1)
+    slots_populated: int | None = Field(default=None, ge=0)
+    max_capacity_bytes: int | None = Field(default=None, ge=1)
+    modules: list[MemoryModuleInfo] = Field(default_factory=list)
+    scope: HardwareScope
+    sources: list[str] = Field(default_factory=list)
+    unavailable_reason: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class MotherboardInfo(BaseModel):
+    """Motherboard manufacturer and model metadata (no serials or UUIDs)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: AvailabilityStatus
+    manufacturer: str | None = None
+    model: str | None = None
+    version: str | None = None
+    system_vendor: str | None = None
+    system_product: str | None = None
+    scope: HardwareScope
+    sources: list[str] = Field(default_factory=list)
+    unavailable_reason: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class BiosInfo(BaseModel):
+    """System BIOS/UEFI firmware metadata (no serials or UUIDs)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: AvailabilityStatus
+    vendor: str | None = None
+    version: str | None = None
+    release_date: str | None = None
+    scope: HardwareScope
+    sources: list[str] = Field(default_factory=list)
+    unavailable_reason: str | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+def _default_unavailable_gpu() -> GpuInfo:
+    return GpuInfo(
+        status="unavailable",
+        scope="unknown",
+        unavailable_reason="GPU inspection not collected.",
+    )
+
+
+def _default_unavailable_memory_hardware() -> AdvancedMemoryInfo:
+    return AdvancedMemoryInfo(
+        status="unavailable",
+        scope="unknown",
+        unavailable_reason="Advanced memory slot inspection not collected.",
+    )
+
+
+def _default_unavailable_motherboard() -> MotherboardInfo:
+    return MotherboardInfo(
+        status="unavailable",
+        scope="unknown",
+        unavailable_reason="Motherboard inspection not collected.",
+    )
+
+
+def _default_unavailable_bios() -> BiosInfo:
+    return BiosInfo(
+        status="unavailable",
+        scope="unknown",
+        unavailable_reason="BIOS inspection not collected.",
+    )
+
+
 class HardwareSnapshot(BaseModel):
-    """Top-level Phase 1 hardware inspection report."""
+    """Top-level hardware inspection report (Phase 1 + Phase 2)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -143,4 +288,8 @@ class HardwareSnapshot(BaseModel):
     cpu: CpuInfo
     memory: MemoryInfo
     storage: StorageInfo
+    gpu: GpuInfo = Field(default_factory=_default_unavailable_gpu)
+    memory_hardware: AdvancedMemoryInfo = Field(default_factory=_default_unavailable_memory_hardware)
+    motherboard: MotherboardInfo = Field(default_factory=_default_unavailable_motherboard)
+    bios: BiosInfo = Field(default_factory=_default_unavailable_bios)
     limitations: list[str] = Field(default_factory=list)

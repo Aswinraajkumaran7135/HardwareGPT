@@ -1,7 +1,11 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "hardwaregpt"
 version = "0.1.0"
-description = "AI-Powered Linux Hardware Assistant (Phase 1: Secure Telemetry & WSL2 Boundary Modeling)"
+description = "AI-Powered Linux Hardware Assistant (Phase 2: Advanced Hardware Inspection)"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -12,6 +16,12 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
 ]
+
+[project.scripts]
+hardwaregpt = "hardwaregpt.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

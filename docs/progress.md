@@ -1,25 +1,21 @@
 # HardwareGPT Progress Log
 
 ## Phase 1 — Foundation, Security Engine & Basic Telemetry
+- **Baseline Commit:** `e7e1990`
+- **Deliverables:** Modular `hardwaregpt` package, `CommandRunner` with `ALLOWED_COMMANDS` and `shell=False`, Pydantic v2 models, `environment`/`cpu`/`memory`/`storage` inspectors, CLI (`--json`, `--section`), documentation, and `37/37` passing baseline tests.
 
-**Target Environment:** WSL2 Ubuntu (`/home/dell/HardwareGPT`), Python 3.14.4 (`.venv`)
-
-### Completed Tasks
-
-1. **Workspace & Linux Executable Verification**
-   - Confirmed workspace path `/home/dell/HardwareGPT` inside WSL2 Ubuntu.
-   - Verified system binaries: `/usr/bin/lscpu`, `/usr/bin/uname`, `/usr/bin/lsblk`, `/usr/bin/df`, `/usr/bin/free`, `/usr/bin/cat`.
-2. **Environment & Dependencies**
-   - Preserved existing `.venv` (Python 3.14.4).
-   - Installed `pydantic` (`2.14.4`) and `pytest` (`9.2.0`) inside `.venv`.
-   - Recorded dependencies in `pyproject.toml` and `requirements.txt`.
-3. **Git Initialization**
-   - Initialized local Git repository in `/home/dell/HardwareGPT/.git` and configured `.gitignore`.
-4. **Core Implementation**
-   - `src/hardwaregpt/models.py`: Immutable Pydantic v2 telemetry models with explicit virtualization scope fields.
-   - `src/hardwaregpt/security/command_runner.py`: Allow-listed command runner enforcing absolute paths, `shell=False`, sanitized environment, and bounded timeouts.
-   - `src/hardwaregpt/inspectors/`: Modular `environment`, `cpu`, `memory`, `storage`, and `system` snapshot collectors clearly distinguishing WSL2 VM resources from physical laptop hardware.
-   - `src/hardwaregpt/cli.py` & `__main__.py`: CLI supporting text sections and `--json` output.
-5. **Documentation & Automated Testing**
-   - Created `README.md`, `docs/architecture.md`, and `docs/progress.md`.
-   - Added security, inspector unit/integration, and CLI smoke tests under `tests/`.
+## Phase 2 — Advanced Hardware Inspection
+- **Target Environment:** WSL2 Ubuntu (`/home/dell/HardwareGPT`), Python 3.14.4 (`.venv`)
+- **Completed Tasks:**
+  1. **Editable Package Setup:** Updated `pyproject.toml` with `setuptools` build backend and `hardwaregpt` console script; installed editable in `.venv` (`hardwaregpt` and `python -m hardwaregpt` run without `PYTHONPATH`).
+  2. **Security & Privacy Hardening:**
+     - Extended `CommandRunner` with bounded `max_output_bytes`, `CommandOutputLimitError`, `CommandUnavailableError`, sensitive-command stderr suppression, and individually approved optional paths (`/usr/sbin/dmidecode`, `/usr/bin/nvidia-smi`, `/usr/lib/wsl/lib/nvidia-smi`).
+     - Added `ApprovedPathReader` (`src/hardwaregpt/security/path_reader.py`) with fixed `path_id` registry, symlink containment validation, bounded reads, presence-only `/dev/dxg` checks, and strict exclusion of serial numbers, UUIDs, MAC addresses, and asset tags.
+  3. **Extended Models & Shared Parser:**
+     - Added `GpuDeviceInfo`, `GpuInfo`, `MemoryModuleInfo`, `AdvancedMemoryInfo`, `MotherboardInfo`, `BiosInfo`, `wsl_paravirtualized` and `virtual_machine` scopes, availability statuses, and `null`-valued unknown numeric fields.
+     - Added `src/hardwaregpt/inspectors/lshw_common.py` for single-pass transient `lshw` sanitization shared across Phase 2 inspectors.
+  4. **New Inspectors & Selective CLI:**
+     - Implemented `gpu.py`, `memory_advanced.py`, `motherboard.py`, and `bios.py`.
+     - Updated `cli.py` with `--section {all,env,cpu,memory,storage,gpu,motherboard,bios}` and selective execution for single-section queries.
+  5. **Testing & Verification:**
+     - Preserved all 37 baseline tests unchanged and added Phase 2 security, mocked native Linux, privacy-leakage, and capability-aware live WSL2 integration tests.

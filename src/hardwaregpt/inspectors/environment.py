@@ -1,4 +1,4 @@
-"""Runtime environment and WSL2 virtualization boundary inspector."""
+"""Runtime environment and virtualization boundary inspector."""
 
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ def parse_uname_output(uname_stdout: str) -> tuple[str, str, str]:
 
     hostname = tokens[1]
     kernel_release = tokens[2]
-    # GNU `uname -a` ends with `<machine> GNU/Linux` (or `<machine> Linux`).
     if tokens[-1] == "GNU/Linux" and len(tokens) >= 6:
         architecture = tokens[-2]
     elif tokens[-1] == "Linux" and len(tokens) >= 5:
@@ -75,15 +74,19 @@ def inspect_environment(runner: CommandRunner | None = None) -> EnvironmentInfo:
         )
     elif hypervisor_vendor:
         wsl_version = None
-        scope = "unknown"
+        scope = "virtual_machine"
         scope_note = (
-            f"Running inside a virtualized Linux guest (hypervisor: {hypervisor_vendor}). "
-            "Metrics reflect VM-allocated hardware."
+            f"Running inside a non-WSL virtual machine (hypervisor: {hypervisor_vendor}, "
+            f"type: {virtualization_type or 'unknown'}). Metrics reflect VM-allocated resources."
         )
     else:
         wsl_version = None
         scope = "native_linux_host"
-        scope_note = "Running on a native Linux host without an active hypervisor reported by lscpu."
+        scope_note = (
+            "Running on non-WSL Linux without a hypervisor reported by lscpu. "
+            "Bare-metal hardware is not assumed without corroborating DMI/PCIe evidence "
+            "(containerized or nested environments may hide hypervisor flags)."
+        )
 
     return EnvironmentInfo(
         hostname=hostname,

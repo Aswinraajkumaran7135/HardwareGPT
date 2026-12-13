@@ -1,13 +1,37 @@
-"""Command-line interface for HardwareGPT Phase 1."""
+"""Command-line interface for HardwareGPT (Phase 1 & Phase 2)."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 from collections.abc import Sequence
+from datetime import datetime, timezone
 
-from hardwaregpt.inspectors.system import collect_hardware_snapshot
-from hardwaregpt.models import HardwareSnapshot
+from hardwaregpt.inspectors.bios import inspect_bios
+from hardwaregpt.inspectors.cpu import inspect_cpu
+from hardwaregpt.inspectors.environment import inspect_environment
+from hardwaregpt.inspectors.gpu import inspect_gpu
+from hardwaregpt.inspectors.memory import inspect_memory
+from hardwaregpt.inspectors.memory_advanced import inspect_advanced_memory
+from hardwaregpt.inspectors.motherboard import inspect_motherboard
+from hardwaregpt.inspectors.storage import inspect_storage
+from hardwaregpt.inspectors.system import (
+    PHASE2_WSL2_LIMITATIONS,
+    collect_hardware_snapshot,
+)
+from hardwaregpt.models import (
+    AdvancedMemoryInfo,
+    BiosInfo,
+    CpuInfo,
+    EnvironmentInfo,
+    GpuInfo,
+    HardwareSnapshot,
+    MemoryInfo,
+    MotherboardInfo,
+    StorageInfo,
+)
+from hardwaregpt.security.command_runner import CommandRunner
+from hardwaregpt.security.path_reader import ApprovedPathReader
 
 
 def _fmt_gib(num_bytes: int) -> str:
@@ -18,103 +42,232 @@ def _fmt_gib(num_bytes: int) -> str:
     return f"{mib:.2f} MiB ({num_bytes:,} B)"
 
 
-def format_snapshot_text(snapshot: HardwareSnapshot, section: str = "all") -> str:
-    """Format a HardwareSnapshot as a human-readable report."""
-    lines: list[str] = []
-    lines.append("HardwareGPT - Phase 1 Linux Hardware Inspection")
-    lines.append("=" * 56)
-    lines.append(f"Collected (UTC): {snapshot.collected_at_utc.isoformat()}")
+def _format_env_lines(env: EnvironmentInfo) -> list[str]:
+    return [
+        "",
+        "[Environment & Virtualization Boundary]",
+        f"  Hostname:            {env.hostname}",
+        f"  Architecture:        {env.architecture}",
+        f"  Kernel Release:      {env.kernel_release}",
+        f"  WSL Detected:        {env.is_wsl} ({env.wsl_version or 'N/A'})",
+        f"  Hypervisor Vendor:   {env.hypervisor_vendor or 'None'}",
+        f"  Virtualization Type: {env.virtualization_type or 'None'}",
+        f"  Hardware Scope:      {env.scope}",
+        f"  Boundary Note:       {env.scope_note}",
+    ]
 
-    if section in ("all", "env"):
-        env = snapshot.environment
-        lines.append("")
-        lines.append("[Environment & Virtualization Boundary]")
-        lines.append(f"  Hostname:            {env.hostname}")
-        lines.append(f"  Architecture:        {env.architecture}")
-        lines.append(f"  Kernel Release:      {env.kernel_release}")
-        lines.append(f"  WSL Detected:        {env.is_wsl} ({env.wsl_version or 'N/A'})")
-        lines.append(f"  Hypervisor Vendor:   {env.hypervisor_vendor or 'None'}")
-        lines.append(f"  Virtualization Type: {env.virtualization_type or 'None'}")
-        lines.append(f"  Hardware Scope:      {env.scope}")
-        lines.append(f"  Boundary Note:       {env.scope_note}")
 
-    if section in ("all", "cpu"):
-        cpu = snapshot.cpu
-        lines.append("")
-        lines.append("[CPU Inspection]")
-        lines.append(f"  Model:               {cpu.model_name}")
-        lines.append(f"  Vendor / Arch:       {cpu.vendor_id or 'N/A'} / {cpu.architecture}")
-        lines.append(
+def _format_cpu_lines(cpu: CpuInfo) -> list[str]:
+    lines = [
+        "",
+        "[CPU Inspection]",
+        f"  Model:               {cpu.model_name}",
+        f"  Vendor / Arch:       {cpu.vendor_id or 'N/A'} / {cpu.architecture}",
+        (
             f"  Topology (VM-visible): {cpu.logical_cpus} logical CPUs "
             f"(sockets={cpu.sockets}, cores/socket={cpu.cores_per_socket}, "
             f"threads/core={cpu.threads_per_core})"
-        )
-        lines.append(
+        ),
+        (
             f"  Caches:              L1d={cpu.l1d_cache or 'N/A'}, L1i={cpu.l1i_cache or 'N/A'}, "
             f"L2={cpu.l2_cache or 'N/A'}, L3={cpu.l3_cache or 'N/A'}"
+        ),
+        f"  Scope:               {cpu.scope}",
+    ]
+    for note in cpu.notes:
+        lines.append(f"  Note:                {note}")
+    return lines
+
+
+def _format_memory_lines(
+    mem: MemoryInfo,
+    adv: AdvancedMemoryInfo | None = None,
+) -> list[str]:
+    lines = [
+        "",
+        "[Memory & Swap Inspection]",
+        f"  Total RAM (VM/OS):   {_fmt_gib(mem.total_bytes)}",
+        f"  Used RAM:            {_fmt_gib(mem.used_bytes)}",
+        f"  Available RAM:       {_fmt_gib(mem.available_bytes)}",
+        f"  Buffers/Cache:       {_fmt_gib(mem.buffers_cached_bytes)}",
+        f"  Swap Total (VM/OS):  {_fmt_gib(mem.swap_total_bytes)}",
+        f"  Swap Used:           {_fmt_gib(mem.swap_used_bytes)}",
+        f"  Scope:               {mem.scope}",
+    ]
+    for note in mem.notes:
+        lines.append(f"  Note:                {note}")
+
+    if adv is not None:
+        lines.append("")
+        lines.append("[Advanced RAM Hardware Inspection]")
+        lines.append(f"  Status:              {adv.status}")
+        lines.append(f"  Scope:               {adv.scope}")
+        lines.append(f"  Sources:             {', '.join(adv.sources) if adv.sources else 'None'}")
+        lines.append(
+            f"  Slots (Pop/Total):   {adv.slots_populated if adv.slots_populated is not None else 'Unavailable'} / "
+            f"{adv.slots_total if adv.slots_total is not None else 'Unavailable'}"
         )
-        lines.append(f"  Scope:               {cpu.scope}")
-        for note in cpu.notes:
+        max_cap = _fmt_gib(adv.max_capacity_bytes) if adv.max_capacity_bytes is not None else "Unavailable"
+        lines.append(f"  Max Capacity:        {max_cap}")
+        if adv.modules:
+            lines.append("  Memory Modules:")
+            for mod in adv.modules:
+                size_str = _fmt_gib(mod.size_bytes) if mod.size_bytes is not None else "Empty/Unknown"
+                speed_str = f"{mod.speed_mts} MT/s" if mod.speed_mts is not None else "Unknown"
+                lines.append(
+                    f"    - slot={mod.slot or 'N/A'} type={mod.memory_type or 'Unknown'} "
+                    f"size={size_str} speed={speed_str} mfg={mod.manufacturer or 'Unknown'}"
+                )
+        if adv.unavailable_reason:
+            lines.append(f"  Unavailable Reason:  {adv.unavailable_reason}")
+        for note in adv.notes:
             lines.append(f"  Note:                {note}")
+    return lines
 
-    if section in ("all", "memory"):
-        mem = snapshot.memory
-        lines.append("")
-        lines.append("[Memory & Swap Inspection]")
-        lines.append(f"  Total RAM (VM):      {_fmt_gib(mem.total_bytes)}")
-        lines.append(f"  Used RAM:            {_fmt_gib(mem.used_bytes)}")
-        lines.append(f"  Available RAM:       {_fmt_gib(mem.available_bytes)}")
-        lines.append(f"  Buffers/Cache:       {_fmt_gib(mem.buffers_cached_bytes)}")
-        lines.append(f"  Swap Total (VM):     {_fmt_gib(mem.swap_total_bytes)}")
-        lines.append(f"  Swap Used:           {_fmt_gib(mem.swap_used_bytes)}")
-        lines.append(f"  Scope:               {mem.scope}")
-        for note in mem.notes:
-            lines.append(f"  Note:                {note}")
 
-    if section in ("all", "storage"):
-        storage = snapshot.storage
-        lines.append("")
-        lines.append("[Storage Inspection]")
-        lines.append(f"  Scope:               {storage.scope}")
-        lines.append("  Block Devices (lsblk):")
-        for dev in storage.block_devices:
-            tag = "virtual" if dev.is_virtual_disk else "physical/unclassified"
-            mount = dev.mountpoint or "-"
-            model = dev.model or "N/A"
+def _format_storage_lines(storage: StorageInfo) -> list[str]:
+    lines = [
+        "",
+        "[Storage Inspection]",
+        f"  Scope:               {storage.scope}",
+        "  Block Devices (lsblk):",
+    ]
+    for dev in storage.block_devices:
+        tag = "virtual" if dev.is_virtual_disk else "physical/unclassified"
+        mount = dev.mountpoint or "-"
+        model = dev.model or "N/A"
+        lines.append(
+            f"    - {dev.name:<6} type={dev.device_type:<5} size={_fmt_gib(dev.size_bytes):<24} "
+            f"model={model:<14} scope={tag} mount={mount}"
+        )
+
+    wsl_roots = [fs for fs in storage.filesystems if fs.classification == "wsl_virtual_root"]
+    win_drives = [fs for fs in storage.filesystems if fs.classification == "windows_host_drive"]
+    other_fs = [fs for fs in storage.filesystems if fs.classification == "linux_filesystem"]
+
+    if wsl_roots:
+        lines.append("  WSL Virtual Root Filesystem(s):")
+        for fs in wsl_roots:
             lines.append(
-                f"    - {dev.name:<6} type={dev.device_type:<5} size={_fmt_gib(dev.size_bytes):<24} "
-                f"model={model:<14} scope={tag} mount={mount}"
+                f"    - {fs.target} ({fs.source}): used {_fmt_gib(fs.used_bytes)} / "
+                f"size {_fmt_gib(fs.size_bytes)} ({fs.capacity_percent})"
             )
 
-        wsl_roots = [fs for fs in storage.filesystems if fs.classification == "wsl_virtual_root"]
-        win_drives = [fs for fs in storage.filesystems if fs.classification == "windows_host_drive"]
-        other_fs = [fs for fs in storage.filesystems if fs.classification == "linux_filesystem"]
+    if win_drives:
+        lines.append("  Windows Host Drive Mounts (9P/drvfs, not raw disks):")
+        for fs in win_drives:
+            lines.append(
+                f"    - {fs.target} <- {fs.source}: avail {_fmt_gib(fs.available_bytes)} / "
+                f"size {_fmt_gib(fs.size_bytes)} ({fs.capacity_percent} used)"
+            )
 
-        if wsl_roots:
-            lines.append("  WSL Virtual Root Filesystem(s):")
-            for fs in wsl_roots:
-                lines.append(
-                    f"    - {fs.target} ({fs.source}): used {_fmt_gib(fs.used_bytes)} / "
-                    f"size {_fmt_gib(fs.size_bytes)} ({fs.capacity_percent})"
-                )
+    if other_fs:
+        lines.append("  Other Linux Filesystems:")
+        for fs in other_fs:
+            lines.append(
+                f"    - {fs.target} ({fs.source}): size {_fmt_gib(fs.size_bytes)} ({fs.capacity_percent} used)"
+            )
 
-        if win_drives:
-            lines.append("  Windows Host Drive Mounts (9P/drvfs, not raw disks):")
-            for fs in win_drives:
-                lines.append(
-                    f"    - {fs.target} <- {fs.source}: avail {_fmt_gib(fs.available_bytes)} / "
-                    f"size {_fmt_gib(fs.size_bytes)} ({fs.capacity_percent} used)"
-                )
+    for note in storage.notes:
+        lines.append(f"  Note:                {note}")
+    return lines
 
-        if other_fs:
-            lines.append("  Other Linux Filesystems:")
-            for fs in other_fs:
-                lines.append(
-                    f"    - {fs.target} ({fs.source}): size {_fmt_gib(fs.size_bytes)} ({fs.capacity_percent} used)"
-                )
 
-        for note in storage.notes:
-            lines.append(f"  Note:                {note}")
+def _format_gpu_lines(gpu: GpuInfo) -> list[str]:
+    lines = [
+        "",
+        "[GPU & Display Inspection]",
+        f"  Status:              {gpu.status}",
+        f"  Scope:               {gpu.scope}",
+        f"  /dev/dxg Interface:  {gpu.dxg_interface_present}",
+        f"  Sources:             {', '.join(gpu.sources) if gpu.sources else 'None'}",
+    ]
+    if gpu.physical_gpus:
+        lines.append("  Physical GPUs:")
+        for dev in gpu.physical_gpus:
+            vram = f"{dev.vram_total_mb} MiB" if dev.vram_total_mb is not None else "Unavailable"
+            lines.append(
+                f"    - {dev.name} (vendor={dev.vendor or 'Unknown'}, "
+                f"driver={dev.driver or 'Unknown'}, vram={vram}, source={dev.source})"
+            )
+    else:
+        lines.append("  Physical GPUs:       None directly accessible")
+
+    if gpu.virtual_or_paravirtual_adapters:
+        lines.append("  Virtual / Paravirtualized Display Adapters:")
+        for dev in gpu.virtual_or_paravirtual_adapters:
+            lines.append(
+                f"    - {dev.name} (vendor={dev.vendor or 'Unknown'}, kind={dev.adapter_kind}, "
+                f"driver={dev.driver or 'Unknown'}, pci={dev.pci_ids or 'N/A'})"
+            )
+
+    if gpu.unavailable_reason:
+        lines.append(f"  Unavailable Reason:  {gpu.unavailable_reason}")
+    for note in gpu.notes:
+        lines.append(f"  Note:                {note}")
+    return lines
+
+
+def _format_motherboard_lines(board: MotherboardInfo) -> list[str]:
+    lines = [
+        "",
+        "[Motherboard Inspection]",
+        f"  Status:              {board.status}",
+        f"  Scope:               {board.scope}",
+        f"  Sources:             {', '.join(board.sources) if board.sources else 'None'}",
+        f"  Manufacturer:        {board.manufacturer or 'Unavailable'}",
+        f"  Model:               {board.model or 'Unavailable'}",
+        f"  Version:             {board.version or 'Unavailable'}",
+        f"  System Vendor:       {board.system_vendor or 'Unavailable'}",
+        f"  System Product:      {board.system_product or 'Unavailable'}",
+    ]
+    if board.unavailable_reason:
+        lines.append(f"  Unavailable Reason:  {board.unavailable_reason}")
+    for note in board.notes:
+        lines.append(f"  Note:                {note}")
+    return lines
+
+
+def _format_bios_lines(bios: BiosInfo) -> list[str]:
+    lines = [
+        "",
+        "[BIOS / Firmware Inspection]",
+        f"  Status:              {bios.status}",
+        f"  Scope:               {bios.scope}",
+        f"  Sources:             {', '.join(bios.sources) if bios.sources else 'None'}",
+        f"  Vendor:              {bios.vendor or 'Unavailable'}",
+        f"  Version:             {bios.version or 'Unavailable'}",
+        f"  Release Date:        {bios.release_date or 'Unavailable'}",
+    ]
+    if bios.unavailable_reason:
+        lines.append(f"  Unavailable Reason:  {bios.unavailable_reason}")
+    for note in bios.notes:
+        lines.append(f"  Note:                {note}")
+    return lines
+
+
+def format_snapshot_text(snapshot: HardwareSnapshot, section: str = "all") -> str:
+    """Format a HardwareSnapshot as a human-readable report."""
+    lines: list[str] = [
+        "HardwareGPT - Phase 1 Linux Hardware Inspection (Phase 2 Extended)",
+        "=" * 64,
+        f"Collected (UTC): {snapshot.collected_at_utc.isoformat()}",
+    ]
+
+    if section in ("all", "env"):
+        lines.extend(_format_env_lines(snapshot.environment))
+    if section in ("all", "cpu"):
+        lines.extend(_format_cpu_lines(snapshot.cpu))
+    if section in ("all", "memory"):
+        lines.extend(_format_memory_lines(snapshot.memory, snapshot.memory_hardware))
+    if section in ("all", "storage"):
+        lines.extend(_format_storage_lines(snapshot.storage))
+    if section in ("all", "gpu"):
+        lines.extend(_format_gpu_lines(snapshot.gpu))
+    if section in ("all", "motherboard"):
+        lines.extend(_format_motherboard_lines(snapshot.motherboard))
+    if section in ("all", "bios"):
+        lines.extend(_format_bios_lines(snapshot.bios))
 
     if section == "all" and snapshot.limitations:
         lines.append("")
@@ -125,11 +278,54 @@ def format_snapshot_text(snapshot: HardwareSnapshot, section: str = "all") -> st
     return "\n".join(lines)
 
 
+def _format_section_only(section: str) -> str:
+    """Execute only the inspectors required for a single CLI text section."""
+    runner = CommandRunner()
+    reader = ApprovedPathReader()
+    env = inspect_environment(runner)
+
+    lines: list[str] = [
+        "HardwareGPT - Phase 1 Linux Hardware Inspection (Phase 2 Extended)",
+        "=" * 64,
+        f"Collected (UTC): {datetime.now(timezone.utc).isoformat()}",
+    ]
+
+    if section == "env":
+        lines.extend(_format_env_lines(env))
+    elif section == "cpu":
+        lines.extend(_format_cpu_lines(inspect_cpu(runner, environment=env)))
+    elif section == "memory":
+        mem = inspect_memory(runner, environment=env)
+        adv = inspect_advanced_memory(runner, environment=env)
+        lines.extend(_format_memory_lines(mem, adv))
+    elif section == "storage":
+        lines.extend(_format_storage_lines(inspect_storage(runner, environment=env)))
+    elif section == "gpu":
+        lines.extend(_format_gpu_lines(inspect_gpu(runner, environment=env, path_reader=reader)))
+    elif section == "motherboard":
+        lines.extend(
+            _format_motherboard_lines(
+                inspect_motherboard(runner, environment=env, path_reader=reader)
+            )
+        )
+    elif section == "bios":
+        lines.extend(
+            _format_bios_lines(inspect_bios(runner, environment=env, path_reader=reader))
+        )
+
+    if env.is_wsl and section != "env":
+        lines.append("")
+        lines.append("[WSL2 Boundary Note]")
+        lines.append(f"  - {PHASE2_WSL2_LIMITATIONS[0]}")
+
+    return "\n".join(lines)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="hardwaregpt",
-        description="HardwareGPT Phase 1: Read-only Linux hardware inspector.",
+        description="HardwareGPT: Read-only Linux hardware inspector (Phase 1 & Phase 2).",
     )
     parser.add_argument(
         "--json",
@@ -138,7 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--section",
-        choices=("all", "env", "cpu", "memory", "storage"),
+        choices=("all", "env", "cpu", "memory", "storage", "gpu", "motherboard", "bios"),
         default="all",
         help="Select which inspection section to display (text mode).",
     )
@@ -150,11 +346,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
-    snapshot = collect_hardware_snapshot()
-    if args.json:
-        print(snapshot.model_dump_json(indent=2))
+    if args.json or args.section == "all":
+        snapshot = collect_hardware_snapshot()
+        if args.json:
+            print(snapshot.model_dump_json(indent=2))
+        else:
+            print(format_snapshot_text(snapshot, section="all"))
     else:
-        print(format_snapshot_text(snapshot, section=args.section))
+        print(_format_section_only(args.section))
     return 0
 
 
