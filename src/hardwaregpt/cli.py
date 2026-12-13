@@ -416,6 +416,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Start interactive session-only multi-turn hardware assistant chat.",
     )
+    parser.add_argument(
+        "--ui",
+        action="store_true",
+        help="Launch the local HardwareGPT Streamlit web interface on http://127.0.0.1:8501.",
+    )
     return parser
 
 
@@ -788,6 +793,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     llm_count = sum(1 for flag in llm_flags if flag)
     ask_active = args.ask is not None
     chat_active = bool(args.chat)
+    ui_active = bool(args.ui)
+
+    if ui_active and (chat_active or ask_active or llm_count > 0):
+        parser.error("--ui cannot be combined with --chat, --ask, or --llm-* commands.")
+    if ui_active and (args.json or args.list_tools or args.view != "standard" or args.section != "all" or args.model is not None):
+        parser.error("--ui cannot be combined with --json, --list-tools, --view, --section, or --model.")
 
     if chat_active and (ask_active or llm_count > 0):
         parser.error("--chat cannot be combined with --ask or --llm-* commands.")
@@ -815,6 +826,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except PrivilegeViolationError as exc:
         print(f"Security policy violation: {exc}", file=sys.stderr)
         return 1
+
+    if ui_active:
+        from hardwaregpt.ui.launcher import launch_ui
+
+        return launch_ui()
 
     if chat_active:
         return _run_chat_cli_command(args, policy)

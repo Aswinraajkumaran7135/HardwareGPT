@@ -16,9 +16,13 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
 ]
+ui = [
+    "streamlit==1.68.0",
+]
 
 [project.scripts]
 hardwaregpt = "hardwaregpt.cli:main"
+hardwaregpt-ui = "hardwaregpt.ui.launcher:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

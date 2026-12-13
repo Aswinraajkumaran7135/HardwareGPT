@@ -9,6 +9,7 @@ HardwareGPT is a modular, security-first Python assistant for inspecting Linux h
 - **Phase 5**: User-local Ollama integration (`http://127.0.0.1:11434`, `qwen2.5:3b` CPU inference), stdlib `http.client` security wrapper, conservative context budgeting, cross-unit conflict comparison, non-executing tool-calling probe, and LLM diagnostic CLI commands.
 - **Phase 6**: Bounded AI function calling (`TOOL_REGISTRY` native schemas, pre-execution batch validation), evidence-grounded Python rendering (`hardwaregpt --ask` and `--ask --json`), monotonic 120s deadline enforcement, bounded `keep_alive="60s"` with error unloading, complete 8-category evidence coverage, and 22-question live evaluation.
 - **Phase 7**: Session-only ephemeral conversation memory (`src/hardwaregpt/conversation/`), deterministic follow-up & ambiguity resolution (`clarification_required`), fact-level freshness & turn-qualified historical provenance (`t{n}.*`), `<= 256`-token compact conversation context, and interactive `hardwaregpt --chat` (`/help`, `/reset`, `/context`, `/exit`).
+- **Phase 8**: Local Streamlit Web UI (`src/hardwaregpt/ui/`, `127.0.0.1:8501`, optional `hardwaregpt[ui]` with `streamlit==1.68.0`), 10-page hardware & AI dashboard, per-browser-session `128 KiB` caching (`60s` dynamic stale policy), plain-text XSS/Markdown neutralization, and loopback launcher (`hardwaregpt --ui` / `hardwaregpt-ui`).
 
 ## Quick Start (WSL2 Ubuntu)
 
@@ -37,14 +38,19 @@ HardwareGPT is a modular, security-first Python assistant for inspecting Linux h
 # Phase 7 interactive session-only multi-turn chat (requires local Ollama + qwen2.5:3b)
 .venv/bin/hardwaregpt --chat
 
-# Run default automated test suite (mocked HTTP; Ollama not required)
+# Phase 8 local browser web interface (requires optional hardwaregpt[ui] -> streamlit==1.68.0)
+.venv/bin/hardwaregpt --ui
+# or directly:
+.venv/bin/hardwaregpt-ui
+
+# Run default automated test suite (mocked HTTP & AppTest; Ollama not required)
 .venv/bin/pytest
 
 # Run opt-in live Ollama tests (requires local Ollama server + qwen2.5:3b)
-HARDWAREGPT_LIVE_OLLAMA=1 .venv/bin/pytest tests/test_ollama_live.py tests/test_ai_evaluation_live.py tests/test_conversation_evaluation_live.py
+HARDWAREGPT_LIVE_OLLAMA=1 .venv/bin/pytest tests/test_ollama_live.py tests/test_ai_evaluation_live.py tests/test_conversation_evaluation_live.py tests/test_ui_live.py
 ```
 
-Note: `--chat`, `--ask`, `--list-tools`, and `--llm-*` commands cannot be combined with `--view` or `--section` (other than defaults).
+Note: `--ui`, `--chat`, `--ask`, `--list-tools`, and `--llm-*` commands cannot be combined with `--view` or `--section` (other than defaults).
 
 ## Documentation
 
@@ -61,6 +67,9 @@ Note: `--chat`, `--ask`, `--list-tools`, and `--llm-*` commands cannot be combin
 - [Conversation Memory Architecture](docs/conversation_memory.md)
 - [Conversation Context Management](docs/context_management.md)
 - [Multi-Turn Conversation Evaluation](docs/conversation_evaluation.md)
+- [Web UI Architecture](docs/ui_architecture.md)
+- [Web UI User Guide](docs/ui_user_guide.md)
+- [Web UI Verification & Testing](docs/ui_testing.md)
 - [Security Controls](docs/security.md)
 - [Threat Model](docs/threat_model.md)
 - [Progress Log](docs/progress.md)
