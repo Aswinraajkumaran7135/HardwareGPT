@@ -29,3 +29,12 @@
      - Strengthened `ApprovedPathReader` with component-wise `dir_fd` + `O_NOFOLLOW` traversal and documented remaining parent-directory TOCTOU and detached-descendant `killpg` limitations.
      - Routed `cli.py` through `PrivilegePolicy` and `ToolDispatcher` so CLI entrypoints cannot bypass least-privilege checks.
      - Added `docs/security.md`, `docs/threat_model.md`, and acceptance regression tests (`tests/test_security_acceptance_phase3.py`).
+
+## Phase 4 — Hardware Data Normalization and AI-Ready Evidence Layer
+- **Target Environment:** WSL2 Ubuntu (`/home/dell/HardwareGPT`), Python 3.14.4 (`.venv`)
+- **Completed Tasks:**
+  1. **Standardized Unit Conversions (`normalization/units.py`):** Exact `Decimal` binary (`1024^k`) vs decimal (`1000^k`) byte conversions, `Hz`/`MHz`/`GHz`, explicit `MT/s` transfer rates, NVIDIA MiB-to-bytes handling, strict `NaN`/`Inf`/`bool`/bounds rejection, and non-clamping utilization consistency checks.
+  2. **Evidence & Provenance (`normalization/evidence.py`, `normalizer.py`):** Immutable `EvidenceFact` DAG with unique `fact_id`s, verified `derived_from` targets, cycle detection, UTC timestamp validation, equivalent-scope conflict detection, untrusted hardware string sanitization (ANSI/control/bidi stripping), and selective `not_inspected` modeling.
+  3. **Capabilities, Summary & AI Envelope (`capabilities.py`, `summary.py`, `envelope.py`):** 10-capability assessment synchronized to valid `evidence`, deterministic non-LLM summary generator, and versioned `AIReadyResponseEnvelope` (`1.0.0`) enforcing a `65,536`-byte UTF-8 JSON budget via structural compaction.
+  4. **Dispatcher & CLI Integration (`tools/dispatcher.py`, `cli.py`):** Added `ToolDispatcher.dispatch_normalized` / `dispatch_normalized_json` and `--view {standard,summary,evidence,capabilities,ai-envelope}` while preserving backward compatibility and Phase 3 security controls.
+  5. **Documentation:** Added `docs/data_schema.md` and `docs/evidence_model.md` and updated `README.md`, `docs/architecture.md`, `docs/security.md`, `docs/threat_model.md`, and `docs/progress.md`.

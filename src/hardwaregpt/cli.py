@@ -31,6 +31,11 @@ from hardwaregpt.models import (
     MotherboardInfo,
     StorageInfo,
 )
+from hardwaregpt.normalization.capabilities import assess_capabilities
+from hardwaregpt.normalization.envelope import build_ai_ready_envelope
+from hardwaregpt.normalization.normalizer import normalize_hardware_snapshot
+from hardwaregpt.normalization.summary import generate_deterministic_summary
+from hardwaregpt.normalization.units import convert_bytes
 from hardwaregpt.security.command_runner import CommandRunner
 from hardwaregpt.security.path_reader import ApprovedPathReader
 from hardwaregpt.security.privilege import PrivilegePolicy, PrivilegeViolationError
@@ -39,11 +44,10 @@ from hardwaregpt.tools.registry import get_tool_catalog
 
 
 def _fmt_gib(num_bytes: int) -> str:
-    gib = num_bytes / (1024**3)
-    mib = num_bytes / (1024**2)
-    if gib >= 1.0:
-        return f"{gib:.2f} GiB ({num_bytes:,} B)"
-    return f"{mib:.2f} MiB ({num_bytes:,} B)"
+    conv = convert_bytes(num_bytes)
+    if num_bytes >= 1024**3:
+        return f"{conv.binary_gib:.2f} GiB ({conv.raw_bytes:,} B)"
+    return f"{conv.binary_mib:.2f} MiB ({conv.raw_bytes:,} B)"
 
 
 def _format_env_lines(env: EnvironmentInfo) -> list[str]:
@@ -358,13 +362,100 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="List registered Phase 3 hardware tools, permissions, timeouts, and availability.",
     )
+    parser.add_argument(
+        "--view",
+        choices=("standard", "summary", "evidence", "capabilities", "ai-envelope"),
+        default="standard",
+        help="Select output view mode (default: standard).",
+    )
     return parser
+
+
+def _collect_selective_for_normalized(
+    section: str,
+    dispatcher: ToolDispatcher,
+) -> tuple[HardwareSnapshot, tuple[str, ...]]:
+    now_utc = datetime.now(timezone.utc)
+    placeholder_env = EnvironmentInfo(
+        hostname="unknown",
+        kernel_release="unknown",
+        kernel_version="unknown",
+        architecture="unknown",
+        is_wsl=False,
+        scope="unknown",
+        scope_note="Not inspected in this selective request.",
+    )
+    placeholder_cpu = CpuInfo(
+        architecture="unknown",
+        model_name="unknown",
+        logical_cpus=0,
+        scope="unknown",
+    )
+    placeholder_mem = MemoryInfo(
+        total_bytes=0,
+        used_bytes=0,
+        free_bytes=0,
+        shared_bytes=0,
+        buffers_cached_bytes=0,
+        available_bytes=0,
+        swap_total_bytes=0,
+        swap_used_bytes=0,
+        swap_free_bytes=0,
+        scope="unknown",
+    )
+    placeholder_storage = StorageInfo(scope="unknown")
+
+    kwargs: dict[str, object] = {
+        "collected_at_utc": now_utc,
+        "environment": placeholder_env,
+        "cpu": placeholder_cpu,
+        "memory": placeholder_mem,
+        "storage": placeholder_storage,
+    }
+    if section == "env":
+        kwargs["environment"] = _dispatch_model(dispatcher, "get_environment_info", EnvironmentInfo)
+        return HardwareSnapshot(**kwargs), ("environment",)
+    if section == "cpu":
+        kwargs["cpu"] = _dispatch_model(dispatcher, "get_cpu_info", CpuInfo)
+        return HardwareSnapshot(**kwargs), ("cpu",)
+    if section == "memory":
+        kwargs["memory"] = _dispatch_model(dispatcher, "get_memory_info", MemoryInfo)
+        kwargs["memory_hardware"] = _dispatch_model(
+            dispatcher, "get_memory_hardware_info", AdvancedMemoryInfo
+        )
+        return HardwareSnapshot(**kwargs), ("memory", "memory_hardware")
+    if section == "storage":
+        kwargs["storage"] = _dispatch_model(dispatcher, "get_storage_info", StorageInfo)
+        return HardwareSnapshot(**kwargs), ("storage",)
+    if section == "gpu":
+        kwargs["gpu"] = _dispatch_model(dispatcher, "get_gpu_info", GpuInfo)
+        return HardwareSnapshot(**kwargs), ("gpu",)
+    if section == "motherboard":
+        kwargs["motherboard"] = _dispatch_model(dispatcher, "get_motherboard_info", MotherboardInfo)
+        return HardwareSnapshot(**kwargs), ("motherboard",)
+    if section == "bios":
+        kwargs["bios"] = _dispatch_model(dispatcher, "get_bios_info", BiosInfo)
+        return HardwareSnapshot(**kwargs), ("bios",)
+    snapshot = _dispatch_model(dispatcher, "get_hardware_snapshot", HardwareSnapshot)
+    return snapshot, (
+        "environment",
+        "cpu",
+        "memory",
+        "memory_hardware",
+        "storage",
+        "gpu",
+        "motherboard",
+        "bios",
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.list_tools and (args.view != "standard" or args.section != "all"):
+        parser.error("--list-tools cannot be combined with --view or --section.")
 
     policy = PrivilegePolicy()
     try:
@@ -392,14 +483,88 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     dispatcher = ToolDispatcher(privilege_policy=policy)
-    if args.json or args.section == "all":
-        snapshot = _dispatch_model(dispatcher, "get_hardware_snapshot", HardwareSnapshot)
-        if args.json:
-            print(snapshot.model_dump_json(indent=2))
+
+    if args.view == "standard":
+        if args.json or args.section == "all":
+            snapshot = _dispatch_model(dispatcher, "get_hardware_snapshot", HardwareSnapshot)
+            if args.json:
+                print(snapshot.model_dump_json(indent=2))
+            else:
+                print(format_snapshot_text(snapshot, section="all"))
         else:
-            print(format_snapshot_text(snapshot, section="all"))
-    else:
-        print(_format_section_only(args.section, dispatcher))
+            print(_format_section_only(args.section, dispatcher))
+        return 0
+
+    if args.view == "ai-envelope":
+        section_tool_map = {
+            "all": "get_hardware_snapshot",
+            "env": "get_environment_info",
+            "cpu": "get_cpu_info",
+            "memory": "get_memory_info",
+            "storage": "get_storage_info",
+            "gpu": "get_gpu_info",
+            "motherboard": "get_motherboard_info",
+            "bios": "get_bios_info",
+        }
+        envelope = dispatcher.dispatch_normalized(section_tool_map[args.section], {})
+        print(envelope.model_dump_json())
+        return 0
+
+    snapshot, inspected_components = _collect_selective_for_normalized(args.section, dispatcher)
+    report, evidence = normalize_hardware_snapshot(
+        snapshot,
+        inspected_components=inspected_components,
+    )
+    capabilities = assess_capabilities(report, evidence)
+
+    if args.view == "summary":
+        summary_text = generate_deterministic_summary(report, capabilities)
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "summary": summary_text,
+                        "capabilities": capabilities.model_dump(mode="json"),
+                        "limitations": list(report.limitations),
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print(summary_text)
+    elif args.view == "evidence":
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "normalized_data": report.model_dump(mode="json"),
+                        "evidence": [f.model_dump(mode="json") for f in evidence],
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print("HardwareGPT Evidence & Provenance")
+            print("=" * 56)
+            for fact in evidence:
+                deps = f" <- [{', '.join(fact.derived_from)}]" if fact.derived_from else ""
+                unit_str = f" {fact.unit}" if fact.unit else ""
+                print(
+                    f"  - {fact.fact_id}: {fact.value}{unit_str} "
+                    f"[{fact.fact_kind}, status={fact.availability_status}, scope={fact.scope}, src={fact.source}]{deps}"
+                )
+    elif args.view == "capabilities":
+        if args.json:
+            print(capabilities.model_dump_json(indent=2))
+        else:
+            print("HardwareGPT Capability Assessment")
+            print("=" * 56)
+            for cap in capabilities.capabilities:
+                reason = f" ({cap.unavailable_reason})" if cap.unavailable_reason else ""
+                print(
+                    f"  - {cap.label:<34} {cap.availability_status:<14} "
+                    f"scope={cap.scope}{reason}"
+                )
     return 0
 
 

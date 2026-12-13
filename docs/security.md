@@ -34,3 +34,10 @@ This document summarizes the implemented security boundaries, least-privilege co
 - **Permission Tiers (`privilege.py`)**: `unprivileged_read_only`, `restricted_privileged` (non-escalating reads only; degrades to `unavailable`), and `prohibited`. Root execution (`geteuid() == 0`) and `sudo`/elevation are rejected.
 - **Privacy Filtering:** Serial numbers, hardware UUIDs, MAC addresses, and asset tags are never exposed in models, CLI, JSON, errors, or logs. Error messages from sensitive commands omit raw stderr, and non-sensitive stderr previews pass through `sanitize_audit_text`.
 - **Audit Logging (`audit_log.py`):** Bounded in-memory ring buffer (`deque`) by default; no disk persistence unless explicitly configured in trusted code (`persist_path`), and untrusted requests cannot alter logging configuration.
+
+## 5. Untrusted Hardware Telemetry & Future LLM Integration (Phase 4)
+
+- **Hardware-Provided Strings as Untrusted Data:** Hardware strings (DMI/PCI/mount labels) are sanitized by `sanitize_hardware_string()` (stripping ANSI escape sequences, ASCII control characters, Unicode bidirectional overrides, and sensitive identifier patterns) and bounded in length.
+- **Semantic Prompt Injection Disclaimer:** String sanitization removes terminal/control formatting attacks but **does not eliminate semantic prompt injection**. Future LLM integration must treat `normalized_data` and `evidence` strictly as untrusted telemetry data and keep them separated from trusted system instructions (`data_trust_notice`).
+- **AI Response Size Bounding:** `AIReadyResponseEnvelope` enforces a `65,536`-byte UTF-8 serialized JSON cap using structural compaction (preserving valid JSON, acyclic `derived_from` references, `supporting_fact_ids`, and hardware scope limitations) rather than raw JSON truncation.
+- **Ephemeral Evidence:** Normalized hardware evidence is generated on demand and never persisted to disk by default.

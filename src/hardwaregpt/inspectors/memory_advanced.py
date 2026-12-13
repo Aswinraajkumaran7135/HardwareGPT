@@ -11,50 +11,25 @@ from hardwaregpt.models import (
     HardwareScope,
     MemoryModuleInfo,
 )
+from hardwaregpt.normalization.units import PLACEHOLDER_STRINGS, parse_size_string_to_bytes
 from hardwaregpt.security.command_runner import (
     CommandExecutionError,
     CommandRunner,
     CommandSecurityError,
 )
 
-_SIZE_RE = re.compile(r"^(\d+)\s*(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB)$", re.IGNORECASE)
 _SPEED_RE = re.compile(r"^(\d+)\s*(MT/s|MHz)$", re.IGNORECASE)
-_PLACEHOLDER_VALUES = {"unknown", "not specified", "none", "no dimm", "empty", "<out of spec>"}
-
-_SIZE_MULTIPLIERS: dict[str, int] = {
-    "b": 1,
-    "kb": 1000,
-    "kib": 1024,
-    "mb": 1024**2,
-    "mib": 1024**2,
-    "gb": 1024**3,
-    "gib": 1024**3,
-    "tb": 1024**4,
-    "tib": 1024**4,
-}
 
 
 def _parse_size_to_bytes(raw: str | None) -> int | None:
-    if not raw:
-        return None
-    stripped = raw.strip()
-    if stripped.lower().startswith("no module"):
-        return None
-    match = _SIZE_RE.match(stripped)
-    if not match:
-        return None
-    amount = int(match.group(1))
-    unit = match.group(2).lower()
-    if amount <= 0:
-        return None
-    return amount * _SIZE_MULTIPLIERS[unit]
+    return parse_size_string_to_bytes(raw, dmi_binary_convention=True)
 
 
 def _parse_speed_mts(raw: str | None) -> int | None:
     if not raw:
         return None
     stripped = raw.strip()
-    if stripped.lower() in _PLACEHOLDER_VALUES:
+    if stripped.lower() in PLACEHOLDER_STRINGS:
         return None
     match = _SPEED_RE.match(stripped)
     if not match:
@@ -67,7 +42,7 @@ def _clean_optional_str(raw: str | None) -> str | None:
     if not raw:
         return None
     stripped = raw.strip()
-    if not stripped or stripped.lower() in _PLACEHOLDER_VALUES:
+    if not stripped or stripped.lower() in PLACEHOLDER_STRINGS:
         return None
     return stripped
 

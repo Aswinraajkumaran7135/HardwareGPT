@@ -1,11 +1,11 @@
-# HardwareGPT Architecture (Phases 1–3)
+# HardwareGPT Architecture (Phases 1–4)
 
 ## Layered Trust & Security Boundary
 
-Phase 3 places a deterministic validation and policy boundary in front of all hardware inspection functions so future LLM-generated tool requests are treated strictly as untrusted input:
+Phase 3 and Phase 4 place a deterministic validation, policy, normalization, and evidence boundary between Linux system utilities and any future local LLM integration:
 
 ```text
-Untrusted Request / CLI
+Untrusted Request / CLI (--view, --section, --json)
         │
         ▼
 ToolDispatcher (tools/dispatcher.py)
@@ -13,22 +13,21 @@ ToolDispatcher (tools/dispatcher.py)
   - Immutable TOOL_REGISTRY lookup (tools/registry.py)
   - Strict Pydantic input validation (extra="forbid", strict=True)
   - Policy override rejection & PrivilegePolicy check
+  - Tool-level timeout budget (_DeadlineRunner) & shared concurrency caps
   - Immutable static handler dispatch (MappingProxyType)
   - Sanitized SecurityAuditLogger (in-memory ring buffer by default)
         │
         ▼
 Inspectors & Single-Pass lshw (inspectors/)
         │
-        ├──► CommandRunner (security/command_runner.py)
-        │      - shell=False, fixed argv, sanitized LC_ALL=C env
-        │      - Streaming stdout/stderr byte cap via Popen + selectors
-        │      - start_new_session=True + os.killpg group cleanup (no preexec_fn)
-        │      - BoundedSemaphore concurrency cap, zero automatic retries
-        │
-        └──► ApprovedPathReader (security/path_reader.py)
-               - Fixed path_id allow-list (/sys/class/dmi/id/*, /dev/dxg)
-               - realpath root containment + O_NOFOLLOW + fstat(S_ISREG)
-               - Presence-only stat() on /dev/dxg (never opened)
+        ▼
+Normalization & Evidence Layer (normalization/)   [Phase 4]
+  - units.py: exact Decimal binary/decimal bytes, Hz/MHz/GHz, MT/s, ratios
+  - normalizer.py: untrusted hardware string sanitization & typed models
+  - evidence.py: acyclic EvidenceFact DAG & equivalent-scope conflict detection
+  - capabilities.py: 10-item deterministic capability assessment
+  - summary.py: deterministic non-LLM summary generator
+  - envelope.py: AIReadyResponseEnvelope (v1.0.0, <= 64 KiB UTF-8 JSON)
 ```
 
 ## Least-Privilege Policy & Platform Resource Limits

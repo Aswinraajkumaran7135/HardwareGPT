@@ -29,6 +29,7 @@ from hardwaregpt.inspectors.memory_advanced import inspect_advanced_memory
 from hardwaregpt.inspectors.motherboard import inspect_motherboard
 from hardwaregpt.inspectors.storage import inspect_storage
 from hardwaregpt.inspectors.system import collect_hardware_snapshot
+from hardwaregpt.models import DispatchStatus, ToolErrorDetail
 from hardwaregpt.security.audit_log import SecurityAuditLogger, sanitize_audit_tool_id
 from hardwaregpt.security.command_runner import (
     CommandConcurrencyError,
@@ -79,24 +80,6 @@ _POLICY_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "reject_root_process",
     }
 )
-
-DispatchStatus = Literal[
-    "success",
-    "rejected",
-    "unavailable",
-    "permission_denied",
-    "error",
-]
-
-
-class ToolErrorDetail(BaseModel):
-    """Safe, structured error payload returned to untrusted callers."""
-
-    model_config = ConfigDict(frozen=True)
-
-    code: str
-    message: str
-
 
 class ToolDispatchEnvelope(BaseModel):
     """Strict request envelope for untrusted tool calls."""
@@ -653,3 +636,134 @@ class ToolDispatcher:
             duration_ms=duration_ms,
             data=data,
         )
+
+    def _wrap_normalized_response(
+        self,
+        resp: ToolDispatchResponse,
+        *,
+        max_response_bytes: int = 65_536,
+    ) -> Any:
+        """Normalize a validated ToolDispatchResponse into AIReadyResponseEnvelope."""
+        from datetime import datetime, timezone
+
+        from hardwaregpt.models import (
+            CpuInfo,
+            EnvironmentInfo,
+            HardwareSnapshot,
+            MemoryInfo,
+            StorageInfo,
+        )
+        from hardwaregpt.normalization.capabilities import assess_capabilities
+        from hardwaregpt.normalization.envelope import build_ai_ready_envelope
+        from hardwaregpt.normalization.normalizer import normalize_hardware_snapshot
+
+        now_utc = datetime.now(timezone.utc)
+        if not resp.ok or resp.data is None:
+            return build_ai_ready_envelope(
+                tool_id=resp.tool_id,
+                execution_status=resp.status,
+                observation_timestamp=now_utc,
+                generated_at_utc=now_utc,
+                sanitized_error=resp.error,
+                max_response_bytes=max_response_bytes,
+            )
+
+        tool_to_component = {
+            "get_environment_info": "environment",
+            "get_cpu_info": "cpu",
+            "get_memory_info": "memory",
+            "get_memory_hardware_info": "memory_hardware",
+            "get_storage_info": "storage",
+            "get_gpu_info": "gpu",
+            "get_motherboard_info": "motherboard",
+            "get_bios_info": "bios",
+        }
+
+        if resp.tool_id == "get_hardware_snapshot":
+            snapshot = HardwareSnapshot.model_validate(resp.data)
+            inspected = None
+        else:
+            component_name = tool_to_component[resp.tool_id]
+            placeholder_env = EnvironmentInfo(
+                hostname="unknown",
+                kernel_release="unknown",
+                kernel_version="unknown",
+                architecture="unknown",
+                is_wsl=False,
+                scope="unknown",
+                scope_note="Not inspected in this selective request.",
+            )
+            placeholder_cpu = CpuInfo(
+                architecture="unknown",
+                model_name="unknown",
+                logical_cpus=0,
+                scope="unknown",
+            )
+            placeholder_mem = MemoryInfo(
+                total_bytes=0,
+                used_bytes=0,
+                free_bytes=0,
+                shared_bytes=0,
+                buffers_cached_bytes=0,
+                available_bytes=0,
+                swap_total_bytes=0,
+                swap_used_bytes=0,
+                swap_free_bytes=0,
+                scope="unknown",
+            )
+            placeholder_storage = StorageInfo(scope="unknown")
+
+            kwargs: dict[str, Any] = {
+                "collected_at_utc": now_utc,
+                "environment": placeholder_env,
+                "cpu": placeholder_cpu,
+                "memory": placeholder_mem,
+                "storage": placeholder_storage,
+            }
+            if component_name == "memory_hardware":
+                from hardwaregpt.models import AdvancedMemoryInfo
+
+                kwargs["memory_hardware"] = AdvancedMemoryInfo.model_validate(resp.data)
+            elif component_name in ("environment", "cpu", "memory", "storage", "gpu", "motherboard", "bios"):
+                model_cls = TOOL_REGISTRY[resp.tool_id].output_model
+                kwargs[component_name] = model_cls.model_validate(resp.data)
+
+            snapshot = HardwareSnapshot(**kwargs)
+            inspected = (component_name,)
+
+        report, evidence = normalize_hardware_snapshot(
+            snapshot,
+            inspected_components=inspected,
+        )
+        capabilities = assess_capabilities(report, evidence)
+        return build_ai_ready_envelope(
+            tool_id=resp.tool_id,
+            execution_status=resp.status,
+            observation_timestamp=report.observation_timestamp,
+            generated_at_utc=datetime.now(timezone.utc),
+            report=report,
+            evidence=evidence,
+            capabilities=capabilities,
+            max_response_bytes=max_response_bytes,
+        )
+
+    def dispatch_normalized(
+        self,
+        tool_id: object,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        max_response_bytes: int = 65_536,
+    ) -> Any:
+        """Dispatch through the Phase 3 security boundary and return AIReadyResponseEnvelope."""
+        resp = self.dispatch(tool_id, arguments)
+        return self._wrap_normalized_response(resp, max_response_bytes=max_response_bytes)
+
+    def dispatch_normalized_json(
+        self,
+        raw_payload: str | bytes,
+        *,
+        max_response_bytes: int = 65_536,
+    ) -> Any:
+        """Validate raw JSON via dispatch_json and return AIReadyResponseEnvelope."""
+        resp = self.dispatch_json(raw_payload)
+        return self._wrap_normalized_response(resp, max_response_bytes=max_response_bytes)

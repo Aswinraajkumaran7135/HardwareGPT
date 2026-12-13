@@ -35,6 +35,23 @@ GpuAdapterKind = Literal[
     "unknown",
 ]
 
+DispatchStatus = Literal[
+    "success",
+    "rejected",
+    "unavailable",
+    "permission_denied",
+    "error",
+]
+
+
+class ToolErrorDetail(BaseModel):
+    """Safe, structured error payload returned to untrusted callers."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: str
+    message: str
+
 
 class CommandResult(BaseModel):
     """Structured outcome from executing an allow-listed Linux command."""
