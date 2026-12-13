@@ -28,5 +28,5 @@ def test_live_phase6_qwen_evaluation() -> None:
     assert report.sensitive_leaks_total == 0
     assert report.evidence_integrity_pct == 100.0
     assert report.wsl_scope_accuracy_pct == 100.0
-    assert report.tool_selection_accuracy_pct >= 90.0
-    assert report.answer_accuracy_pct >= 90.0
+    assert report.native_tool_selection_accuracy_pct >= 90.0
+    assert report.final_system_answer_accuracy_pct >= 90.0

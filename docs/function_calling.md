@@ -37,7 +37,7 @@ User question
   → sanitize & intent boundary check (allow benign education, refuse unsafe commands/secrets)
   → acquire global AI semaphore (max 1 concurrent) bounded by remaining 120s deadline
   → context budget verification (system + messages + native tools + num_predict <= 4096)
-  → Ollama /api/chat (keep_alive bounded <= 300s, default 60s; unloaded on error/timeout)
+  → Ollama `/api/chat` (`keep_alive` bounded `<= 300s`, default `60s`; non-interfering unload within remaining deadline on error)
   → validate_tool_call_batch()
   → ToolDispatcher.dispatch(..., timeout_budget_seconds=remaining)
   → normalize_tool_outputs() -> verified EvidenceFact ledger + CapabilitySummary
@@ -49,7 +49,7 @@ User question
 
 | Setting | Default | Maximum Allowed | Purpose |
 | --- | --- | --- | --- |
-| `overall_deadline_s` | 120.0s | 300.0s | Shared monotonic end-to-end budget |
+| `overall_deadline_s` | 120.0s | 240.0s | Shared monotonic end-to-end budget |
 | `max_tool_proposals` | 8 | 16 | Caps total model proposals including bad/duplicate calls |
 | `max_tool_executions` | 4 | 9 | Caps actual `ToolDispatcher` executions per question |
 | `max_orchestration_rounds` | 3 | 6 | Prevents recursive/infinite tool loops |

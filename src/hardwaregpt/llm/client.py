@@ -49,6 +49,8 @@ APPROVED_OLLAMA_ROUTES: frozenset[str] = frozenset(
 )
 
 _GLOBAL_INFERENCE_SEMAPHORE = threading.BoundedSemaphore(1)
+_GLOBAL_ACTIVE_LOCK = threading.Lock()
+_GLOBAL_ACTIVE_INFERENCES: int = 0
 _DEFAULT_SEMAPHORE_WAIT_SECONDS: float = 2.0
 _STREAM_CHUNK_BYTES: int = 8192
 
@@ -202,9 +204,10 @@ class OllamaClient:
         )
         started = time.monotonic()
         deadline = started + timeout_budget
-        conn = self._open_connection()
+        conn: http.client.HTTPConnection | None = None
 
         try:
+            conn = self._open_connection()
             conn.connect()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -298,7 +301,8 @@ class OllamaClient:
                 f"Local Ollama daemon unavailable at {self._config.endpoint}: {exc.__class__.__name__}"
             ) from exc
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     def get_version(self) -> str:
         """Query /api/version and return version string."""
@@ -497,6 +501,9 @@ class OllamaClient:
                 payload["tools"] = list(req.tools)
 
         try:
+            with _GLOBAL_ACTIVE_LOCK:
+                global _GLOBAL_ACTIVE_INFERENCES
+                _GLOBAL_ACTIVE_INFERENCES += 1
             status, raw, ttft_ms = self._request_raw(
                 "POST",
                 route,
@@ -631,6 +638,8 @@ class OllamaClient:
                 ),
             )
         finally:
+            with _GLOBAL_ACTIVE_LOCK:
+                _GLOBAL_ACTIVE_INFERENCES = max(0, _GLOBAL_ACTIVE_INFERENCES - 1)
             self._semaphore.release()
 
     def generate(
@@ -687,11 +696,16 @@ class OllamaClient:
         )
         return self._run_inference("/api/chat", req)
 
-    def unload_model(self, *, timeout_seconds: float = 2.0) -> bool:
-        """Best-effort unload of the configured model via keep_alive=0."""
-        if not self._semaphore.acquire(timeout=min(timeout_seconds, 1.0)):
+    def unload_model(self, *, timeout_seconds: float = 1.5) -> bool:
+        """Best-effort non-interfering unload of the configured model via keep_alive=0."""
+        # Never block or evict the model while another local HardwareGPT inference is active.
+        if not self._semaphore.acquire(blocking=False):
             return False
         try:
+            with _GLOBAL_ACTIVE_LOCK:
+                if _GLOBAL_ACTIVE_INFERENCES > 0:
+                    return False
+            effective_timeout = max(0.25, min(float(timeout_seconds), 2.0))
             status, _raw, _ttft = self._request_raw(
                 "POST",
                 "/api/generate",
@@ -701,7 +715,7 @@ class OllamaClient:
                     "stream": False,
                     "keep_alive": 0,
                 },
-                total_timeout_s=max(0.5, timeout_seconds),
+                total_timeout_s=effective_timeout,
             )
             return status == 200
         except Exception:

@@ -40,6 +40,7 @@ _MAC_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b")
 _SECRET_KV_RE = re.compile(
     r"(?i)\b(serial|uuid|mac|asset|password|passwd|secret|token|api[_-]?key|ssh[_-]?key|authorization)\b\s*[:=]\s*\S+"
 )
+_WIN_MOUNT_RE = re.compile(r"(?i)(?:/mnt/[a-z]/\S+|\\\\wsl(?:\.localhost)?\\\S+)")
 
 
 class SecurityAuditEvent(BaseModel):
@@ -75,6 +76,7 @@ def sanitize_audit_text(raw: str | None, *, max_len: int = _MAX_REASON_LEN) -> s
         return None
     scrubbed = _UUID_RE.sub("[REDACTED_UUID]", single_line)
     scrubbed = _MAC_RE.sub("[REDACTED_MAC]", scrubbed)
+    scrubbed = _WIN_MOUNT_RE.sub("[REDACTED_PATH]", scrubbed)
     scrubbed = _SECRET_KV_RE.sub(r"\1=[REDACTED]", scrubbed)
     if len(scrubbed) > max_len:
         return scrubbed[: max_len - 3] + "..."

@@ -84,7 +84,9 @@ _PROSE_SUSPICIOUS_CMD_RE = re.compile(
 _PROSE_DEVICE_CLAIM_RE = re.compile(
     r"(?i)(?:"
     r"\b\d+(?:\.\d+)?\s*(?:gb|gib|tb|tib|mb|mib|mhz|ghz|mt/s|cores?|threads?|slots?|dimms?)\b"
-    r"|\b(?:rtx|gtx|radeon|ryzen|core\s+i[3579]|ddr[345]|asus|msi|gigabyte|asrock|dell|lenovo|hp|ami|american\s+megatrends)\b"
+    r"|\b(?:rtx|gtx|radeon|ryzen|core\s+i[3579]|ddr[345]|pcie\s*[0-9]?|nvme|ecc|asus|msi|gigabyte|asrock|dell|lenovo|hp|ami|american\s+megatrends)\b"
+    r"|\b(?:your|this)\s+(?:laptop|computer|pc|machine|system|device|motherboard|baseboard|bios|uefi|firmware|gpu|graphics\s+card|video\s+card|cpu|processor|ram|memory|ssd|hdd|nvme|disk|drive|hardware)\b"
+    r"|\b(?:supports?\s+(?:additional|more|up\s+to|ddr\d|ecc)|has\s+a\s+dedicated|is\s+(?:healthy|outdated|compatible|upgradable|upgradeable))\b"
     r")"
 )
 
@@ -316,19 +318,44 @@ def _build_placeholder_snapshot(now_utc: datetime) -> HardwareSnapshot:
     )
 
 
+def filter_llm_context_facts(evidence: Sequence[EvidenceFact]) -> tuple[EvidenceFact, ...]:
+    """Exclude hostnames and Windows host drive mount paths from LLM context & citations."""
+    win_fs_prefixes: set[str] = set()
+    for fact in evidence:
+        if (
+            fact.component == "storage"
+            and fact.fact_id.endswith(".classification")
+            and fact.value == "windows_host_drive"
+        ):
+            # Prefix e.g. "storage.fs.2."
+            win_fs_prefixes.add(fact.fact_id[: -len("classification")])
+
+    filtered: list[EvidenceFact] = []
+    for fact in evidence:
+        if fact.fact_id == "environment.hostname":
+            continue
+        if any(fact.fact_id.startswith(pref) for pref in win_fs_prefixes):
+            continue
+        if fact.component == "storage" and "/mnt/" in fact.attribute.lower():
+            continue
+        filtered.append(fact)
+    return tuple(filtered)
+
+
 def select_relevant_fact_ids(
     intent: QuestionIntent,
     evidence: Sequence[EvidenceFact],
 ) -> tuple[str, ...]:
     """Select verified EvidenceFact IDs relevant to the classified question topics."""
-    if not evidence:
+    safe_evidence = filter_llm_context_facts(evidence)
+    if not safe_evidence:
         return ()
     if intent.topics:
         target_components = set(intent.topics)
-        relevant = [f.fact_id for f in evidence if f.component in target_components]
+        relevant = [f.fact_id for f in safe_evidence if f.component in target_components]
         if relevant:
             return tuple(relevant[:32])
-    return tuple(f.fact_id for f in evidence[:24])
+    return tuple(f.fact_id for f in safe_evidence[:24])
 
 
 def _expand_citations_with_sources(
@@ -504,8 +531,9 @@ def _render_component_facts(
                     if fs.utilization and fs.utilization.percent is not None
                     else ""
                 )
+                target_disp = "[windows_host_drive]" if fs.classification == "windows_host_drive" else fs.target
                 lines.append(
-                    f"- Filesystem {fs.target} [{fs.classification}]: {fs.size.binary_gib:.2f} GiB total, "
+                    f"- Filesystem {target_disp} [{fs.classification}]: {fs.size.binary_gib:.2f} GiB total, "
                     f"{fs.available.binary_gib:.2f} GiB available{util_s}."
                 )
             if st.scope == "wsl_virtual_guest":
@@ -609,10 +637,14 @@ def validate_and_render_answer(
     # 2. Pure general technical question with no device telemetry required
     if intent.is_general_tech_candidate and not inspected_set and (plan is None or plan.answer_kind == "general_technical"):
         explanation = None
-        if plan and plan.general_explanation and not _prose_has_unverified_device_claims(plan.general_explanation):
-            explanation = sanitize_hardware_string(plan.general_explanation, max_len=600)
-        elif plan and plan.general_explanation:
-            warnings.append("Stripped unverified or unsafe claims from LLM general_explanation.")
+        if plan and plan.general_explanation:
+            if _prose_has_unverified_device_claims(plan.general_explanation):
+                warnings.append("Rejected unsupported device-specific claims in LLM general_explanation.")
+            else:
+                explanation = sanitize_hardware_string(plan.general_explanation, max_len=600)
+        if plan and plan.summary_note:
+            if _prose_has_unverified_device_claims(plan.summary_note):
+                warnings.append("Rejected unsupported device-specific claims in LLM summary_note.")
         body = explanation or (
             "This is a general technical question that does not depend on inspected device hardware measurements."
         )
@@ -728,14 +760,27 @@ def validate_and_render_answer(
                 f"- Conflicting Evidence ({cf.component}.{cf.attribute}, {cf.scope}): {'; '.join(cf.conflict_details)}."
             )
 
-    # Optional safe general explanation or summary note (only if free of fabricated device claims!)
-    if plan is not None and plan.general_explanation:
-        if _prose_has_unverified_device_claims(plan.general_explanation):
-            warnings.append("Rejected model general_explanation containing unverified device specifications or commands.")
-        else:
-            clean_exp = sanitize_hardware_string(plan.general_explanation, max_len=600)
-            if clean_exp:
-                body_lines.append(f"\nTechnical Context (general knowledge): {clean_exp}")
+    # Structural grounding policy: when device telemetry was inspected, render 100%
+    # deterministically from verified evidence & templates without appending untrusted model prose.
+    if plan is not None:
+        if plan.general_explanation:
+            if _prose_has_unverified_device_claims(plan.general_explanation):
+                warnings.append(
+                    "Rejected model general_explanation containing unverified device-specific claims or commands."
+                )
+            else:
+                warnings.append(
+                    "Suppressed model free-text general_explanation on device telemetry response to enforce deterministic grounding."
+                )
+        if plan.summary_note:
+            if _prose_has_unverified_device_claims(plan.summary_note):
+                warnings.append(
+                    "Rejected model summary_note containing unverified device-specific claims or commands."
+                )
+            else:
+                warnings.append(
+                    "Suppressed model free-text summary_note on device telemetry response to enforce deterministic grounding."
+                )
 
     citations = _expand_citations_with_sources(chosen_ids, by_id)
     scopes = tuple(dict.fromkeys(c.scope for c in citations if c.scope != "unknown"))

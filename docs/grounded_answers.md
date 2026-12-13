@@ -17,8 +17,9 @@ Phase 6 expanded `EvidenceFact` emission across all eight inspected hardware cat
 1. **Citation Verification**: Every `fact_id` cited by `GroundedAnswerPlan` must exist in the verified `EvidenceFact` ledger produced during the current request. Non-existent or dangling IDs are rejected with warnings.
 2. **Topic Relevance Check**: Valid citations from irrelevant hardware components (e.g., citing `memory.guest.total_gib` when asked *"What processor do I have?"*) are detected and replaced with verified relevant evidence from the requested topic.
 3. **Derived Provenance Expansion**: Any cited derived fact automatically pulls in its `derived_from` source observations into `AskResponseEnvelope.verified_facts`.
-4. **Prose Protection**: Optional LLM `general_explanation` / `summary_note` strings are inspected and rejected if they attempt to introduce device-specific metrics (`GB`, `GHz`, `cores`, vendor hardware models, commands, or secret patterns).
-5. **100% Python Device Rendering**: Device facts, units, scopes, and WSL limitations are formatted exclusively in Python from verified `EvidenceFact` values and `NormalizedHardwareReport` structures.
+4. **Structural Prose Protection**: When device telemetry is inspected (`inspected_set` non-empty), `general_explanation` and `summary_note` free-text fields from the model are never appended to the device answer and trigger explicit warnings if they assert device-specific claims. Even on `general_technical` responses (`not inspected_set`), any `general_explanation` or `summary_note` making device-specific claims (including non-numeric assertions such as *"Your laptop supports additional RAM"*, *"Your computer has a dedicated graphics card"*, *"Your physical SSD is healthy"*, or *"Your BIOS is outdated"*) is rejected and replaced with a deterministic disclaimer.
+5. **Privacy Filtering for LLM Context**: Hostnames (`environment.hostname`) and Windows host drive mount paths (`windows_host_drive` / `/mnt/...`) are excluded from LLM tool-result context messages and masked in `--ask` storage output.
+6. **100% Python Device Rendering**: Device facts, units, scopes, and WSL limitations are formatted exclusively in Python from verified `EvidenceFact` values and `NormalizedHardwareReport` structures.
 
 ## 3. Mandatory WSL2 Hardware Scope Rules
 

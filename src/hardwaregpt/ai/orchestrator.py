@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from hardwaregpt.ai.config import OrchestrationConfig
 from hardwaregpt.ai.grounding import (
     QuestionIntent,
+    filter_llm_context_facts,
     inspect_question_intent,
     normalize_tool_outputs,
     select_relevant_fact_ids,
@@ -41,6 +42,8 @@ from hardwaregpt.security.audit_log import SecurityAuditLogger
 from hardwaregpt.tools.dispatcher import ToolDispatcher
 
 _GLOBAL_AI_SEMAPHORE = threading.BoundedSemaphore(1)
+_ACTIVE_AI_LOCK = threading.Lock()
+_ACTIVE_AI_REQUESTS: int = 0
 
 HARDWAREGPT_TOOL_SYSTEM_PROMPT: str = (
     "You are HardwareGPT, a read-only Linux hardware assistant.\n"
@@ -76,7 +79,11 @@ def _compact_tool_result_payload(
     max_bytes: int,
     limitations: Sequence[str],
 ) -> str:
-    """Serialize compact verified facts + fact_ids + limitations bounded to max_bytes."""
+    """Serialize compact verified facts + fact_ids + limitations bounded to max_bytes.
+
+    Excludes hostnames and Windows host drive mount paths from LLM context payloads.
+    """
+    privacy_safe = filter_llm_context_facts(evidence)
     facts_subset = [
         {
             "fact_id": f.fact_id,
@@ -89,7 +96,7 @@ def _compact_tool_result_payload(
             "status": f.availability_status,
             **({"derived_from": list(f.derived_from)} if f.derived_from else {}),
         }
-        for f in evidence
+        for f in privacy_safe
         if component_filter is None or f.component == component_filter
     ]
     lim_list = list(dict.fromkeys(limitations))[:6]
@@ -267,6 +274,10 @@ class HardwareAssistantOrchestrator:
                 message="Another local AI question request is currently running; try again shortly.",
                 wall_ms=_wall_ms(),
             )
+
+        with _ACTIVE_AI_LOCK:
+            global _ACTIVE_AI_REQUESTS
+            _ACTIVE_AI_REQUESTS += 1
 
         unloaded_after_error = False
         had_error_or_timeout = False
@@ -538,14 +549,45 @@ class HardwareAssistantOrchestrator:
                     continue
                 else:
                     used_fallback = True
+                    if not executed_outputs and intent.topics:
+                        extra_warnings.append("Fallback reason: model did not propose hardware tools on device question.")
+                    elif executed_outputs and rounds >= self._config.max_orchestration_rounds:
+                        extra_warnings.append(
+                            f"Fallback reason: reached max_orchestration_rounds={self._config.max_orchestration_rounds} without valid GroundedAnswerPlan JSON."
+                        )
+                    else:
+                        extra_warnings.append(
+                            "Fallback reason: model returned invalid or unstructured plan text instead of GroundedAnswerPlan JSON."
+                        )
                 break
+
+            if not used_fallback and executed_outputs and final_plan is None and rounds >= self._config.max_orchestration_rounds:
+                used_fallback = True
+                extra_warnings.append(
+                    f"Fallback reason: loop ended at max_orchestration_rounds={self._config.max_orchestration_rounds} after tool calls."
+                )
 
             def _maybe_unload() -> bool:
                 nonlocal had_error_or_timeout, unloaded_after_error
                 if had_error_or_timeout and self._config.unload_on_error and _is_nonzero_keep_alive(self._config.keep_alive):
                     had_error_or_timeout = False
+                    rem_cleanup = _remaining()
+                    if rem_cleanup <= 0.25:
+                        extra_warnings.append(
+                            "Skipped synchronous model unload to avoid overrunning overall request deadline."
+                        )
+                        return False
+                    with _ACTIVE_AI_LOCK:
+                        other_active = _ACTIVE_AI_REQUESTS > 1
+                    if other_active:
+                        extra_warnings.append(
+                            "Skipped model unload because another active AI request is running."
+                        )
+                        return False
                     try:
-                        unloaded_after_error = bool(self._client.unload_model(timeout_seconds=2.0))
+                        unloaded_after_error = bool(
+                            self._client.unload_model(timeout_seconds=min(1.5, rem_cleanup - 0.05))
+                        )
                     except Exception:
                         unloaded_after_error = False
                 return unloaded_after_error
@@ -637,9 +679,19 @@ class HardwareAssistantOrchestrator:
                 wall_ms=_wall_ms(),
             )
         finally:
-            if had_error_or_timeout and self._config.unload_on_error and _is_nonzero_keep_alive(self._config.keep_alive):
+            rem_final = _remaining()
+            with _ACTIVE_AI_LOCK:
+                other_active = _ACTIVE_AI_REQUESTS > 1
+                _ACTIVE_AI_REQUESTS = max(0, _ACTIVE_AI_REQUESTS - 1)
+            if (
+                had_error_or_timeout
+                and self._config.unload_on_error
+                and _is_nonzero_keep_alive(self._config.keep_alive)
+                and rem_final > 0.25
+                and not other_active
+            ):
                 try:
-                    self._client.unload_model(timeout_seconds=2.0)
+                    self._client.unload_model(timeout_seconds=min(1.5, rem_final - 0.05))
                 except Exception:
                     pass
             self._semaphore.release()

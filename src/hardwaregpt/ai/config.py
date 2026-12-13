@@ -35,7 +35,7 @@ class OrchestrationConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    overall_deadline_s: float = Field(default=120.0, gt=0.5, le=300.0)
+    overall_deadline_s: float = Field(default=120.0, gt=0.5, le=240.0)
     max_tool_proposals: int = Field(default=8, ge=1, le=16)
     max_tool_executions: int = Field(default=4, ge=1, le=9)
     max_orchestration_rounds: int = Field(default=3, ge=1, le=6)
