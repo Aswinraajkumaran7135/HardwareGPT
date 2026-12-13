@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 
 from hardwaregpt.ai.config import OrchestrationConfig
 from hardwaregpt.ai.orchestrator import HardwareAssistantOrchestrator
+from hardwaregpt.conversation.config import ConversationConfig
+from hardwaregpt.conversation.manager import ConversationManager
 from hardwaregpt.inspectors.bios import inspect_bios
 from hardwaregpt.inspectors.cpu import inspect_cpu
 from hardwaregpt.inspectors.environment import inspect_environment
@@ -402,12 +404,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model",
         default=None,
-        help="Select approved local Ollama model tag for --ask or --llm-* commands (default: qwen2.5:3b).",
+        help="Select approved local Ollama model tag for --chat, --ask, or --llm-* commands (default: qwen2.5:3b).",
     )
     parser.add_argument(
         "--ask",
         default=None,
         help="Ask a natural-language hardware question grounded in approved Linux inspection tools.",
+    )
+    parser.add_argument(
+        "--chat",
+        action="store_true",
+        help="Start interactive session-only multi-turn hardware assistant chat.",
     )
     return parser
 
@@ -672,6 +679,100 @@ def _run_ask_cli_command(args: argparse.Namespace, policy: PrivilegePolicy) -> i
     return 1 if envelope.answer_status == "error" else 0
 
 
+def _print_chat_help() -> None:
+    print("Supported local chat commands:")
+    print("  /help     Display supported local commands.")
+    print("  /reset    Clear current session conversation memory.")
+    print("  /context  Display sanitized topic and session-state metadata.")
+    print("  /exit     End the interactive session.")
+
+
+def _run_chat_loop(manager: ConversationManager, *, model_name: str) -> int:
+    session_id = manager.start_session()
+    print("HardwareGPT Interactive Chat")
+    print(f"Local model: {model_name}")
+    print("Hardware inspection mode: read-only")
+    print("Conversation memory: session-only")
+    print("Type /help for local commands or /exit to quit.\n")
+
+    try:
+        while True:
+            try:
+                raw_line = input("You: ")
+            except EOFError:
+                print("\nSession ended (EOF). Conversation memory cleared.")
+                return 0
+            except KeyboardInterrupt:
+                print("\nSession interrupted (Ctrl+C). Conversation memory cleared.")
+                return 0
+
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+
+            if stripped.startswith("/"):
+                cmd = stripped.split()[0].lower()
+                if cmd == "/help":
+                    _print_chat_help()
+                elif cmd == "/reset":
+                    manager.reset_session(session_id)
+                    print("Conversation session memory cleared.")
+                elif cmd == "/context":
+                    ctx = manager.get_context_view(session_id)
+                    print("Sanitized Session Context:")
+                    print(f"  Turns committed:   {ctx.turn_count} (retained={ctx.retained_turns})")
+                    print(f"  Active topic:      {ctx.active_topic or 'none'}")
+                    print(f"  Recent topics:     {', '.join(ctx.recent_topics) if ctx.recent_topics else 'none'}")
+                    print(f"  Last status:       {ctx.last_answer_status or 'none'}")
+                    if ctx.pending_clarification_candidates:
+                        print(f"  Clarification:     {', '.join(ctx.pending_clarification_candidates)}")
+                    if ctx.retained_historical_summary:
+                        print("  Historical state:")
+                        for item in ctx.retained_historical_summary:
+                            print(f"    - {item}")
+                    print(f"  Serialized bytes:  {ctx.session_serialized_bytes}")
+                elif cmd in ("/exit", "/quit"):
+                    print("Goodbye. Session memory cleared.")
+                    return 0
+                else:
+                    print(f"Unknown local command {cmd!r}. Type /help for supported commands.")
+                continue
+
+            turn_resp = manager.handle_turn(session_id, stripped)
+            tag = " [HISTORICAL]" if turn_resp.is_historical_response else ""
+            print(f"HardwareGPT{tag}: {turn_resp.answer_text}")
+            if turn_resp.warnings:
+                for w in turn_resp.warnings[:3]:
+                    print(f"  [Note] {w}")
+            print()
+    finally:
+        manager.end_session(session_id)
+
+
+def _run_chat_cli_command(args: argparse.Namespace, policy: PrivilegePolicy) -> int:
+    try:
+        llm_cfg = LLMConfig(model=args.model) if args.model is not None else LLMConfig()
+        orch_cfg = OrchestrationConfig()
+        conv_cfg = ConversationConfig()
+    except ValueError as exc:
+        print(f"Invalid AI configuration: {exc}", file=sys.stderr)
+        return 2
+
+    client = OllamaClient(config=llm_cfg)
+    dispatcher = ToolDispatcher(privilege_policy=policy)
+    orchestrator = HardwareAssistantOrchestrator(
+        client=client,
+        dispatcher=dispatcher,
+        config=orch_cfg,
+    )
+    manager = ConversationManager(
+        orchestrator=orchestrator,
+        config=conv_cfg,
+        orchestration_config=orch_cfg,
+    )
+    return _run_chat_loop(manager, model_name=llm_cfg.model)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     parser = build_parser()
@@ -686,7 +787,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     llm_count = sum(1 for flag in llm_flags if flag)
     ask_active = args.ask is not None
+    chat_active = bool(args.chat)
 
+    if chat_active and (ask_active or llm_count > 0):
+        parser.error("--chat cannot be combined with --ask or --llm-* commands.")
+    if chat_active and (args.json or args.list_tools or args.view != "standard" or args.section != "all"):
+        parser.error("--chat cannot be combined with --json, --list-tools, --view, or --section.")
     if ask_active and llm_count > 0:
         parser.error("--ask cannot be combined with --llm-* commands.")
     if ask_active and (args.list_tools or args.view != "standard" or args.section != "all"):
@@ -697,8 +803,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.list_tools or args.view != "standard" or args.section != "all"
     ):
         parser.error("--llm-* commands cannot be combined with --list-tools, --view, or --section.")
-    if llm_count == 0 and not ask_active and args.model is not None:
-        parser.error("--model can only be used with --ask or --llm-* commands.")
+    if llm_count == 0 and not ask_active and not chat_active and args.model is not None:
+        parser.error("--model can only be used with --chat, --ask, or --llm-* commands.")
 
     if args.list_tools and (args.view != "standard" or args.section != "all"):
         parser.error("--list-tools cannot be combined with --view or --section.")
@@ -709,6 +815,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except PrivilegeViolationError as exc:
         print(f"Security policy violation: {exc}", file=sys.stderr)
         return 1
+
+    if chat_active:
+        return _run_chat_cli_command(args, policy)
 
     if ask_active:
         return _run_ask_cli_command(args, policy)

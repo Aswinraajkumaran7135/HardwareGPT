@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from hardwaregpt.ai.config import OrchestrationConfig
 from hardwaregpt.ai.grounding import (
+    TOOL_TO_COMPONENT,
     QuestionIntent,
     filter_llm_context_facts,
     inspect_question_intent,
@@ -221,10 +222,22 @@ class HardwareAssistantOrchestrator:
         self._audit = audit_logger or SecurityAuditLogger(approved_tool_ids=frozenset({"ai_ask_orchestration"}))
         self._semaphore = concurrency_semaphore or _GLOBAL_AI_SEMAPHORE
 
-    def ask(self, raw_question: object) -> AskResponseEnvelope:
+    def ask(
+        self,
+        raw_question: object,
+        *,
+        pre_resolved_intent: QuestionIntent | None = None,
+        conversation_context_text: str | None = None,
+        remaining_budget_s: float | None = None,
+    ) -> AskResponseEnvelope:
         """Process a natural-language hardware question through strict validation and grounding."""
         started = time.monotonic()
-        deadline = started + self._config.overall_deadline_s
+        effective_deadline_s = (
+            min(self._config.overall_deadline_s, max(0.1, float(remaining_budget_s)))
+            if remaining_budget_s is not None
+            else self._config.overall_deadline_s
+        )
+        deadline = started + effective_deadline_s
 
         def _remaining() -> float:
             return deadline - time.monotonic()
@@ -256,7 +269,27 @@ class HardwareAssistantOrchestrator:
                 wall_ms=_wall_ms(),
             )
 
+        # Always validate original user question independently BEFORE accepting any resolved topic hint.
         intent: QuestionIntent = inspect_question_intent(cleaned_raw)
+        if not intent.is_refusal and pre_resolved_intent is not None and not pre_resolved_intent.is_refusal:
+            approved_components = frozenset(TOOL_TO_COMPONENT.values())
+            resolved_topics = tuple(t for t in pre_resolved_intent.topics if t in approved_components)
+            effective_topics = (
+                resolved_topics
+                if (resolved_topics or pre_resolved_intent.is_general_tech_candidate)
+                else intent.topics
+            )
+            intent = QuestionIntent(
+                sanitized_question=intent.sanitized_question,
+                is_refusal=False,
+                refusal_reason=None,
+                topics=effective_topics,
+                is_upgrade_question=(intent.is_upgrade_question or pre_resolved_intent.is_upgrade_question),
+                is_general_tech_candidate=(
+                    pre_resolved_intent.is_general_tech_candidate if not effective_topics else False
+                ),
+                is_ambiguous_candidate=(len(effective_topics) == 0 and not pre_resolved_intent.is_general_tech_candidate),
+            )
 
         # 2. Acquire concurrency semaphore bounded by remaining deadline
         sem_wait = min(2.0, max(0.05, _remaining()))
@@ -327,11 +360,36 @@ class HardwareAssistantOrchestrator:
                     max_bytes=self._config.max_response_bytes,
                 )
 
-            tool_schemas = build_native_tool_schemas()
+            # When pre_resolved_intent resolved specific approved component(s), narrow advertised
+            # tool schemas strictly to matching registry tools (never expanding permissions) to
+            # prevent keyword confusion (e.g. GPU memory -> get_memory_info) and save CPU tokens.
+            scoped_exclude: set[str] = set()
+            if pre_resolved_intent is not None and not pre_resolved_intent.is_refusal and intent.topics:
+                allowed_by_comp = {
+                    tool_name
+                    for tool_name, comp_name in TOOL_TO_COMPONENT.items()
+                    if comp_name in intent.topics
+                }
+                if allowed_by_comp:
+                    all_names = set(TOOL_TO_COMPONENT.keys()) | {"get_hardware_snapshot"}
+                    scoped_exclude = all_names - allowed_by_comp
+
+            tool_schemas = build_native_tool_schemas(exclude_tools=frozenset(scoped_exclude))
+            clean_ctx = (
+                sanitize_hardware_string(conversation_context_text, max_len=512)
+                if conversation_context_text
+                else None
+            )
             messages: list[LLMMessage] = [
                 LLMMessage(role="system", content=HARDWAREGPT_TOOL_SYSTEM_PROMPT),
                 LLMMessage(role="user", content=intent.sanitized_question),
             ]
+            base_messages_no_ctx = list(messages)
+            if clean_ctx:
+                messages = [
+                    LLMMessage(role="system", content=HARDWAREGPT_TOOL_SYSTEM_PROMPT),
+                    LLMMessage(role="user", content=f"{clean_ctx}\nUser question: {intent.sanitized_question}"),
+                ]
             executed_outputs: list[tuple[str, dict[str, Any]]] = []
             executed_keys: set[str] = set()
             executed_tools: set[str] = set()
@@ -355,7 +413,7 @@ class HardwareAssistantOrchestrator:
                     allow_tools = True
 
                 round_tools = (
-                    build_native_tool_schemas(exclude_tools=frozenset(executed_tools))
+                    build_native_tool_schemas(exclude_tools=frozenset(executed_tools | scoped_exclude))
                     if allow_tools
                     else ()
                 )
@@ -376,11 +434,15 @@ class HardwareAssistantOrchestrator:
                         force_json_plan = True
 
                 active_tools = round_tools
-                active_msgs = (
-                    [LLMMessage(role="system", content=HARDWAREGPT_PLAN_ONLY_SYSTEM_PROMPT), *messages[1:]]
-                    if force_json_plan
-                    else messages
-                )
+                if force_json_plan:
+                    # Drop conversation hint once tools have already produced verified facts cleanly.
+                    active_msgs = [
+                        LLMMessage(role="system", content=HARDWAREGPT_PLAN_ONLY_SYSTEM_PROMPT),
+                        base_messages_no_ctx[1],
+                        *messages[2:],
+                    ]
+                else:
+                    active_msgs = messages
 
                 try:
                     budget_rep = verify_chat_request_budget(

@@ -42,6 +42,13 @@ Bounded AI Orchestration & Grounding Layer (ai/)  [Phase 6]
   - orchestrator.py: shared 120s monotonic deadline, max 4 tools, max 3 rounds, bounded keep_alive="60s"
   - grounding.py: EvidenceFact ledger merge, citation provenance checks, 100% Python device rendering
   - evaluation.py: 22-question live evaluation suite & keep_alive benchmark
+        │
+        ▼
+Conversation Memory & Multi-Turn Layer (conversation/) [Phase 7 — Ephemeral Session-Only]
+  - session.py & config.py: isolated in-memory sessions (<= 16 sessions, <= 8 turns, <= 32 KiB/session, <= 512 KiB total, epoch locking)
+  - resolver.py & topics.py: deterministic pronoun/switch/upgrade resolution + `clarification_required`
+  - freshness.py: fact-level freshness + turn-qualified (`t{n}.*`) historical recall
+  - context.py & manager.py: <= 256-token compact Round-1 hint & atomic session state updates
 ```
 
 ## Least-Privilege Policy & Platform Resource Limits

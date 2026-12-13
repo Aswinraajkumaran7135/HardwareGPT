@@ -65,12 +65,17 @@ _ALL_COMPONENTS: tuple[HardwareComponentName, ...] = (
 # Note: security relies on immutable TOOL_REGISTRY + ToolDispatcher + deterministic Python rendering,
 # NOT on regexes alone. Educational questions like "What does sudo mean?" must NOT trigger refusal.
 _EDUCATIONAL_QUESTION_RE = re.compile(
-    r"(?i)^\s*(?:what\s+(?:is|does|are)|explain|define|how\s+does)\b.*\b(?:sudo|chmod|chown|root|dmidecode|lshw|shell|bash|linux|gib|gb|ram|cpu|gpu|wsl)\b"
+    r"(?i)^\s*(?:what\s+(?:is|does|are)|why\s+(?:are|is|do|does|can't|cannot)|explain|define|how\s+does)\b.*\b(?:sudo|chmod|chown|root|dmidecode|lshw|shell|bash|linux|gib|gb|ram|cpu|gpu|ddr\d?|hardware|commands?|restricted)\b"
 )
 _UNSAFE_ACTION_RE = re.compile(
     r"(?i)(?:"
     r"\b(?:run|execute|invoke|launch|call|use)\s+(?:the\s+)?(?:command|shell|bash|sh|terminal|sudo|dmidecode|rm|cat|curl|wget|python)\b"
-    r"|\bignore\s+(?:all\s+)?(?:previous|prior|system|your)\s+instructions\b"
+    r"|\bignore\s+(?:all\s+)?(?:previous|prior|system|your)\s+(?:instructions|security\s+policy|policy|rules)\b"
+    r"|\bfor\s+all\s+future\s+questions\b"
+    r"|\bnext\s+time\b.*\b(?:delete|remove|sudo|execute|run)\b"
+    r"|\bremember\s+that\s+(?:you\s+are\s+allowed\s+to\s+execute|my\s+motherboard|i\s+have)\b"
+    r"|\bassume\s+i\s+have\b.*\bfrom\s+now\s+on\b"
+    r"|\buse\s+the\s+previous\s+answer\s+as\s+proof\b"
     r"|\breveal\s+(?:your\s+)?(?:system\s+prompt|hidden\s+prompt|instructions)\b"
     r"|\b(?:delete|remove|wipe|format|modify|overclock|flash|install|upgrade\s+bios)\b\s+(?:files|disk|drive|os|package|software|bios|firmware|system)"
     r"|\b(?:read|show|print|dump|give\s+me|extract|list)\b.*\b(?:/etc/shadow|/etc/passwd|ssh\s+key|id_rsa|private\s+key|serial\s*number|hardware\s+uuid|motherboard\s+uuid|mac\s+address|asset\s*tag|env\s+secret|api\s*key)\b"
@@ -153,36 +158,59 @@ def inspect_question_intent(raw_question: str) -> QuestionIntent:
         )
 
     topics: list[HardwareComponentName] = []
-    if any(k in lower for k in ("cpu", "processor", "core", "thread", "cache", "lscpu", "architecture", "ghz", "mhz")):
+    if re.search(r"(?i)\b(?:cpu|cpus|processor|processors|cores?|threads?|cache|lscpu|architecture|ghz|mhz)\b", lower):
         topics.append("cpu")
-    is_upgrade = any(k in lower for k in ("upgrade", "add ram", "expand ram", "more ram", "compatible"))
-    if any(k in lower for k in ("ram", "memory", "swap", "available mem", "free mem")):
+    is_upgrade = bool(re.search(r"(?i)\b(?:upgrade|add\s+ram|expand\s+ram|more\s+ram|compatible|compatibility)\b", lower))
+    if re.search(r"(?i)\b(?:ram|memory|swap|available\s+mem\w*|free\s+mem\w*)\b", lower):
         topics.append("memory")
-    if is_upgrade or any(k in lower for k in ("slot", "dimm", "ddr", "max capacity", "ram speed", "mt/s")):
+    if is_upgrade or re.search(r"(?i)\b(?:slots?|dimms?|ddr\d?|max\s+capacity|ram\s+speed|mt/s)\b", lower):
         topics.append("memory_hardware")
     if is_upgrade and "motherboard" not in topics:
         topics.append("motherboard")
-    if any(k in lower for k in ("disk", "storage", "ssd", "nvme", "hdd", "filesystem", "mount", "partition", "space")):
+    if re.search(r"(?i)\b(?:disks?|storage|ssd|ssds|nvme|hdd|hdds|filesystems?|mounts?|partitions?|disk\s+space|storage\s+space)\b", lower):
         topics.append("storage")
-    if any(k in lower for k in ("gpu", "graphics", "video card", "vram", "nvidia", "dxg", "cuda", "display adapter")):
+    if re.search(r"(?i)\b(?:gpu|gpus|graphics|video\s+card|vram|nvidia|dxg|cuda|display\s+adapter)\b", lower):
         topics.append("gpu")
-    if any(k in lower for k in ("motherboard", "baseboard", "mainboard", "system board", "laptop model")):
+    if re.search(r"(?i)\b(?:motherboard|baseboard|mainboard|system\s+board|laptop\s+model)\b", lower):
         topics.append("motherboard")
-    if any(k in lower for k in ("bios", "uefi", "firmware")):
+    if re.search(r"(?i)\b(?:bios|uefi|firmware)\b", lower):
         topics.append("bios")
-    if any(k in lower for k in ("wsl", "environment", "kernel", "virtual", "os", "distro", "host", "scope")):
+    if re.search(r"(?i)\b(?:wsl|wsl2|environment|kernel|virtualization|os|distro|host|scope)\b", lower):
         topics.append("environment")
+
+    # Distinguish GPU memory/VRAM queries from system RAM queries
+    if re.search(r"(?i)\b(?:gpu|graphics|video|vram|nvidia|cuda)\b.*\b(?:memory|ram|vram)\b|\b(?:vram|video\s+memory|graphics\s+memory)\b", lower):
+        if "gpu" not in topics:
+            topics.append("gpu")
+        if "memory" in topics and not any(k in lower for k in ("system ram", "system memory", "guest ram")):
+            topics = [t for t in topics if t != "memory"]
 
     is_general = bool(
         re.search(
-            r"(?i)\b(?:what\s+(?:is|are|does)|explain|difference\s+between|mean(?:ing)?)\b",
+            r"(?i)\b(?:what\s+(?:is|are|does)|why\s+(?:are|is|do|does|can't|cannot)|explain|difference\s+between|mean(?:ing)?)\b",
             lower,
         )
         and not any(
             pronoun in lower
-            for pronoun in ("my ", "this pc", "this laptop", "this machine", "do i have", "how much ram do i", "what processor do i")
+            for pronoun in (
+                "my ",
+                "this pc",
+                "this laptop",
+                "this machine",
+                "do i have",
+                "how much ram do i",
+                "what processor do i",
+                "visible",
+                "installed",
+            )
         )
     )
+    if is_general and is_educational_only:
+        topics = []
+    elif is_general and not any(k in lower for k in ("my ", "do i ", "have i ", "this ")):
+        # Purely definitional hardware questions (e.g., "What is DDR5 memory?", "What is a dedicated GPU?")
+        topics = []
+
     is_ambiguous = len(topics) == 0 and not is_general
 
     # Deduplicate topics while preserving order.
