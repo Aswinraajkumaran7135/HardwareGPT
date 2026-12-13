@@ -6,8 +6,10 @@ Security invariants enforced by this module:
 3. Legitimate sysfs symlinks (e.g. ``/sys/class/dmi/id/...`` -> ``/sys/devices/virtual/dmi/id/...``)
    are resolved via ``realpath`` and verified to stay within approved roots and retain
    the expected attribute filename.
-4. Check-then-open TOCTOU races on the target file are mitigated via ``O_NOFOLLOW`` +
-   ``os.fstat(fd)`` regular-file verification in a custom opener.
+4. Once resolved, path opening traverses each canonical directory component with
+   ``O_NOFOLLOW | O_DIRECTORY`` via ``dir_fd`` and checks ``os.fstat(fd)`` regular-file
+   metadata. Note: on mutable user-writable trees, directory renames remain a kernel-level
+   TOCTOU consideration; production sysfs directories are kernel-managed and root-owned.
 5. Reads are strictly bounded to ``MAX_SYSFS_READ_BYTES``.
 6. Device nodes such as ``/dev/dxg`` support presence/character-device checks only and are
    never opened or read.
@@ -151,22 +153,44 @@ def _is_within_allowed_roots(resolved: Path, roots: tuple[str, ...]) -> bool:
 
 
 def _nofollow_regular_file_opener(path: str, flags: int) -> int:
-    """Open canonical path atomically without following final-component symlinks."""
-    safe_flags = (
+    """Open canonical path component-by-component without following symlinks."""
+    resolved_path = Path(path)
+    dir_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    file_flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_NONBLOCK", 0)
     )
-    fd = os.open(path, safe_flags)
+
+    parts = resolved_path.parts
+    if not resolved_path.is_absolute() or len(parts) < 2:
+        raise PathSecurityError("Target hardware path must be an absolute file path.")
+
+    dir_fd = os.open(parts[0], dir_flags)
     try:
-        st = os.fstat(fd)
+        for segment in parts[1:-1]:
+            next_fd = os.open(segment, dir_flags, dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = next_fd
+
+        file_fd = os.open(parts[-1], file_flags, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+
+    try:
+        st = os.fstat(file_fd)
         if not stat.S_ISREG(st.st_mode):
             raise PathSecurityError("Target hardware path is not a regular file.")
     except Exception:
-        os.close(fd)
+        os.close(file_fd)
         raise
-    return fd
+    return file_fd
 
 
 class ApprovedPathReader:

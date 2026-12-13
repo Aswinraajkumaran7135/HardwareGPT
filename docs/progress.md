@@ -23,3 +23,9 @@
      - Implemented immutable `TOOL_REGISTRY` (`src/hardwaregpt/tools/registry.py`) covering 9 tools with strict `extra="forbid"`, `strict=True` Pydantic input schemas and availability checks.
      - Implemented `ToolDispatcher` (`src/hardwaregpt/tools/dispatcher.py`) with static `MappingProxyType` handler dispatch, payload byte/depth limits, policy-override rejection, and sanitized error responses.
      - Added `--list-tools` CLI flag (`cli.py`) and comprehensive Phase 3 security/dispatcher tests (`tests/test_security_phase3.py`, `tests/test_tools_dispatcher.py`).
+  5. **Security Acceptance Review & Hardening:**
+     - Enforced tool-level `timeout_seconds` budgets inside `ToolDispatcher` (`_DeadlineRunner`).
+     - Shared global concurrency semaphores across `CommandRunner` and `ToolDispatcher` instances.
+     - Strengthened `ApprovedPathReader` with component-wise `dir_fd` + `O_NOFOLLOW` traversal and documented remaining parent-directory TOCTOU and detached-descendant `killpg` limitations.
+     - Routed `cli.py` through `PrivilegePolicy` and `ToolDispatcher` so CLI entrypoints cannot bypass least-privilege checks.
+     - Added `docs/security.md`, `docs/threat_model.md`, and acceptance regression tests (`tests/test_security_acceptance_phase3.py`).

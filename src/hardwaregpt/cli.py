@@ -33,6 +33,8 @@ from hardwaregpt.models import (
 )
 from hardwaregpt.security.command_runner import CommandRunner
 from hardwaregpt.security.path_reader import ApprovedPathReader
+from hardwaregpt.security.privilege import PrivilegePolicy, PrivilegeViolationError
+from hardwaregpt.tools.dispatcher import ToolDispatcher
 from hardwaregpt.tools.registry import get_tool_catalog
 
 
@@ -280,11 +282,22 @@ def format_snapshot_text(snapshot: HardwareSnapshot, section: str = "all") -> st
     return "\n".join(lines)
 
 
-def _format_section_only(section: str) -> str:
-    """Execute only the inspectors required for a single CLI text section."""
-    runner = CommandRunner()
-    reader = ApprovedPathReader()
-    env = inspect_environment(runner)
+def _dispatch_model(
+    dispatcher: ToolDispatcher,
+    tool_id: str,
+    model_cls: type,
+):
+    resp = dispatcher.dispatch(tool_id, {})
+    if not resp.ok or resp.data is None:
+        code = resp.error.code if resp.error else "DispatchError"
+        msg = resp.error.message if resp.error else "Tool execution failed."
+        raise RuntimeError(f"{code}: {msg}")
+    return model_cls.model_validate(resp.data)
+
+
+def _format_section_only(section: str, dispatcher: ToolDispatcher) -> str:
+    """Execute only the approved tools required for a single CLI text section."""
+    env = _dispatch_model(dispatcher, "get_environment_info", EnvironmentInfo)
 
     lines: list[str] = [
         "HardwareGPT - Phase 1 Linux Hardware Inspection (Phase 2 Extended)",
@@ -295,24 +308,24 @@ def _format_section_only(section: str) -> str:
     if section == "env":
         lines.extend(_format_env_lines(env))
     elif section == "cpu":
-        lines.extend(_format_cpu_lines(inspect_cpu(runner, environment=env)))
+        lines.extend(_format_cpu_lines(_dispatch_model(dispatcher, "get_cpu_info", CpuInfo)))
     elif section == "memory":
-        mem = inspect_memory(runner, environment=env)
-        adv = inspect_advanced_memory(runner, environment=env)
+        mem = _dispatch_model(dispatcher, "get_memory_info", MemoryInfo)
+        adv = _dispatch_model(dispatcher, "get_memory_hardware_info", AdvancedMemoryInfo)
         lines.extend(_format_memory_lines(mem, adv))
     elif section == "storage":
-        lines.extend(_format_storage_lines(inspect_storage(runner, environment=env)))
+        lines.extend(_format_storage_lines(_dispatch_model(dispatcher, "get_storage_info", StorageInfo)))
     elif section == "gpu":
-        lines.extend(_format_gpu_lines(inspect_gpu(runner, environment=env, path_reader=reader)))
+        lines.extend(_format_gpu_lines(_dispatch_model(dispatcher, "get_gpu_info", GpuInfo)))
     elif section == "motherboard":
         lines.extend(
             _format_motherboard_lines(
-                inspect_motherboard(runner, environment=env, path_reader=reader)
+                _dispatch_model(dispatcher, "get_motherboard_info", MotherboardInfo)
             )
         )
     elif section == "bios":
         lines.extend(
-            _format_bios_lines(inspect_bios(runner, environment=env, path_reader=reader))
+            _format_bios_lines(_dispatch_model(dispatcher, "get_bios_info", BiosInfo))
         )
 
     if env.is_wsl and section != "env":
@@ -353,6 +366,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
+    policy = PrivilegePolicy()
+    try:
+        policy.ensure_unprivileged_process()
+    except PrivilegeViolationError as exc:
+        print(f"Security policy violation: {exc}", file=sys.stderr)
+        return 1
+
     if args.list_tools:
         catalog = get_tool_catalog(
             runner=CommandRunner(verify_executables=False),
@@ -371,14 +391,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"    {item.description}")
         return 0
 
+    dispatcher = ToolDispatcher(privilege_policy=policy)
     if args.json or args.section == "all":
-        snapshot = collect_hardware_snapshot()
+        snapshot = _dispatch_model(dispatcher, "get_hardware_snapshot", HardwareSnapshot)
         if args.json:
             print(snapshot.model_dump_json(indent=2))
         else:
             print(format_snapshot_text(snapshot, section="all"))
     else:
-        print(_format_section_only(args.section))
+        print(_format_section_only(args.section, dispatcher))
     return 0
 
 

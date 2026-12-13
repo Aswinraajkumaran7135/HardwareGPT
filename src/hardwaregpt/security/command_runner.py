@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hardwaregpt.models import CommandResult
+from hardwaregpt.security.audit_log import sanitize_audit_text
 
 TRUSTED_EXECUTABLE_PREFIXES: tuple[str, ...] = ("/usr/bin/", "/bin/")
 EXPLICITLY_APPROVED_EXECUTABLES: frozenset[str] = frozenset(
@@ -48,6 +49,7 @@ FORBIDDEN_ARG_CHARS: tuple[str, ...] = ("\x00", "\n", "\r")
 
 # Captured at import time so unit tests monkeypatching subprocess.run continue to work.
 _DEFAULT_SUBPROCESS_RUN = subprocess.run
+_GLOBAL_COMMAND_SEMAPHORE = threading.BoundedSemaphore(DEFAULT_MAX_CONCURRENT_COMMANDS)
 
 
 class CommandSecurityError(ValueError):
@@ -175,6 +177,7 @@ OPTIONAL_COMMANDS: dict[str, CommandSpec] = {
         ),
         description="Non-identifying NVIDIA GPU summary via /usr/bin/nvidia-smi.",
         optional=True,
+        may_contain_sensitive_output=True,
     ),
     "nvidia_smi_wsl": CommandSpec(
         command_id="nvidia_smi_wsl",
@@ -185,6 +188,7 @@ OPTIONAL_COMMANDS: dict[str, CommandSpec] = {
         ),
         description="Non-identifying NVIDIA GPU summary via WSL CUDA bridge.",
         optional=True,
+        may_contain_sensitive_output=True,
     ),
 }
 
@@ -392,10 +396,13 @@ class CommandRunner:
         *,
         optional_allowlist: Mapping[str, CommandSpec] | None = None,
         verify_executables: bool = True,
-        max_concurrent: int = DEFAULT_MAX_CONCURRENT_COMMANDS,
+        max_concurrent: int | None = None,
         concurrency_wait_seconds: float = DEFAULT_CONCURRENCY_WAIT_SECONDS,
+        concurrency_semaphore: threading.BoundedSemaphore | None = None,
     ) -> None:
-        if max_concurrent <= 0 or max_concurrent > MAX_CONCURRENT_COMMANDS_LIMIT:
+        if max_concurrent is not None and (
+            max_concurrent <= 0 or max_concurrent > MAX_CONCURRENT_COMMANDS_LIMIT
+        ):
             raise CommandSecurityError(
                 f"max_concurrent must be in [1, {MAX_CONCURRENT_COMMANDS_LIMIT}], got {max_concurrent}"
             )
@@ -419,7 +426,13 @@ class CommandRunner:
 
         self._verify_executables = verify_executables
         self._concurrency_wait_seconds = concurrency_wait_seconds
-        self._concurrency_semaphore = threading.BoundedSemaphore(max_concurrent)
+        if concurrency_semaphore is not None:
+            self._concurrency_semaphore = concurrency_semaphore
+        elif max_concurrent is not None:
+            self._concurrency_semaphore = threading.BoundedSemaphore(max_concurrent)
+        else:
+            # Share process-wide default concurrency pool across default CommandRunner instances.
+            self._concurrency_semaphore = _GLOBAL_COMMAND_SEMAPHORE
         self._sanitized_env: dict[str, str] = {
             "PATH": "/usr/bin:/bin",
             "LC_ALL": "C",
@@ -568,7 +581,7 @@ class CommandRunner:
                 raise CommandExecutionError(
                     f"Command {spec.command_id!r} exited with code {returncode}"
                 )
-            stderr_preview = stderr_text.strip() or "<no stderr>"
+            stderr_preview = sanitize_audit_text(stderr_text) or "<no stderr>"
             raise CommandExecutionError(
                 f"Command {spec.command_id!r} exited with code {returncode}: {stderr_preview}"
             )

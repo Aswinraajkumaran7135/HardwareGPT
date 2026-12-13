@@ -12,6 +12,7 @@ Security guarantees:
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
@@ -48,6 +49,9 @@ from hardwaregpt.tools.registry import TOOL_REGISTRY, HardwareSnapshotToolInput
 
 MAX_DISPATCH_PAYLOAD_BYTES: int = 4096
 MAX_JSON_DEPTH: int = 4
+DEFAULT_MAX_CONCURRENT_DISPATCHES: int = 4
+DEFAULT_DISPATCH_CONCURRENCY_WAIT_SECONDS: float = 5.0
+_GLOBAL_DISPATCH_SEMAPHORE = threading.BoundedSemaphore(DEFAULT_MAX_CONCURRENT_DISPATCHES)
 _POLICY_OVERRIDE_KEYS: frozenset[str] = frozenset(
     {
         "sudo",
@@ -65,6 +69,14 @@ _POLICY_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "allowlist",
         "args",
         "argv",
+        "persist_path",
+        "log_path",
+        "log_file",
+        "audit_log",
+        "max_output_bytes",
+        "max_concurrent",
+        "verify_executables",
+        "reject_root_process",
     }
 )
 
@@ -238,6 +250,42 @@ def _contains_policy_override_attempt(raw_args: Mapping[str, Any]) -> str | None
     return None
 
 
+class _DeadlineRunner:
+    """Enforces a shared tool-level timeout budget across all subprocess calls in a dispatch."""
+
+    def __init__(self, inner: CommandRunner, *, deadline_monotonic: float, tool_timeout: float) -> None:
+        self._inner = inner
+        self._deadline = deadline_monotonic
+        self._tool_timeout = tool_timeout
+
+    def is_available(self, command_id: str) -> bool:
+        return self._inner.is_available(command_id)
+
+    def run(
+        self,
+        command_id: str,
+        *,
+        timeout_seconds: float | None = None,
+        max_output_bytes: int | None = None,
+    ) -> Any:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise CommandTimeoutError(
+                f"Tool execution exceeded {self._tool_timeout:.2f}s timeout budget."
+            )
+
+        effective_timeout = remaining if timeout_seconds is None else min(timeout_seconds, remaining)
+        if effective_timeout <= 0:
+            raise CommandTimeoutError(
+                f"Tool execution exceeded {self._tool_timeout:.2f}s timeout budget."
+            )
+
+        kwargs: dict[str, Any] = {"timeout_seconds": effective_timeout}
+        if max_output_bytes is not None:
+            kwargs["max_output_bytes"] = max_output_bytes
+        return self._inner.run(command_id, **kwargs)
+
+
 class ToolDispatcher:
     """Deterministic, policy-enforcing dispatcher for approved hardware tools."""
 
@@ -248,6 +296,8 @@ class ToolDispatcher:
         path_reader: ApprovedPathReader | None = None,
         privilege_policy: PrivilegePolicy | None = None,
         audit_logger: SecurityAuditLogger | None = None,
+        concurrency_semaphore: threading.BoundedSemaphore | None = None,
+        concurrency_wait_seconds: float = DEFAULT_DISPATCH_CONCURRENCY_WAIT_SECONDS,
     ) -> None:
         self._runner = runner or CommandRunner()
         self._path_reader = path_reader or ApprovedPathReader()
@@ -255,6 +305,8 @@ class ToolDispatcher:
         self._audit = audit_logger or SecurityAuditLogger(
             approved_tool_ids=frozenset(TOOL_REGISTRY.keys()),
         )
+        self._concurrency_semaphore = concurrency_semaphore or _GLOBAL_DISPATCH_SEMAPHORE
+        self._concurrency_wait_seconds = concurrency_wait_seconds
         self._handlers = _STATIC_HANDLERS
 
     @property
@@ -473,8 +525,29 @@ class ToolDispatcher:
             )
 
         handler = self._handlers[tool_id]
+        acquired = self._concurrency_semaphore.acquire(timeout=self._concurrency_wait_seconds)
+        if not acquired:
+            return self._reject(
+                raw_tool_id=tool_id,
+                code="DispatchConcurrencyLimit",
+                message="Concurrent tool dispatch limit reached; retry later.",
+                started=started,
+                status="error",
+                permission_tier=tool_def.required_permission,
+            )
+
+        deadline = time.monotonic() + tool_def.timeout_seconds
+        scoped_runner = _DeadlineRunner(
+            self._runner,
+            deadline_monotonic=deadline,
+            tool_timeout=tool_def.timeout_seconds,
+        )
         try:
-            result_model = handler(validated_args, self._runner, self._path_reader)
+            result_model = handler(validated_args, scoped_runner, self._path_reader)  # type: ignore[arg-type]
+            if time.monotonic() > deadline:
+                raise CommandTimeoutError(
+                    f"Tool execution exceeded {tool_def.timeout_seconds:.2f}s timeout budget."
+                )
             validated_output = tool_def.output_model.model_validate(result_model)
             data = validated_output.model_dump(mode="json")
         except (CommandSecurityError, PathSecurityError) as exc:
@@ -561,6 +634,8 @@ class ToolDispatcher:
                     message="Hardware inspection failed safely without exposing raw output.",
                 ),
             )
+        finally:
+            self._concurrency_semaphore.release()
 
         duration_ms = round((time.perf_counter() - started) * 1000.0, 3)
         model_status = data.get("status") if isinstance(data, dict) else None

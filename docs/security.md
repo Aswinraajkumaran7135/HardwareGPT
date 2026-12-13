@@ -1,0 +1,36 @@
+# HardwareGPT Security Controls (Phases 1–3)
+
+This document summarizes the implemented security boundaries, least-privilege controls, and known platform limitations for HardwareGPT.
+
+## 1. Untrusted Tool Boundary (`src/hardwaregpt/tools/`)
+
+- **Immutable Tool Registry (`registry.py`)**: `TOOL_REGISTRY` is wrapped in `MappingProxyType`, mapping 9 fixed `tool_id`s to frozen `ToolDefinition` metadata, strict Pydantic v2 input schemas (`extra="forbid"`, `strict=True`), output schemas, `PermissionCategory`, and `timeout_seconds`.
+- **Deterministic Dispatcher (`dispatcher.py`)**:
+  - Uses an immutable static handler map (`_STATIC_HANDLERS`, no `eval`, `exec`, `importlib`, or `getattr`).
+  - Rejects payloads exceeding `4096` bytes, JSON nesting depth exceeding `4`, malformed UTF-8/JSON, unknown `tool_id`s, unexpected arguments, invalid types, and policy-override keys (including `sudo`, `elevate`, `shell`, `executable`, `command`, `path`, `timeout_seconds`, `persist_path`, `log_file`, `max_output_bytes`, `max_concurrent`, `verify_executables`, and `reject_root_process`).
+  - Enforces each tool's `timeout_seconds` across all subprocesses executed during that dispatch via `_DeadlineRunner`, capping individual subprocess timeouts to the remaining tool budget.
+  - Enforces a shared process-wide dispatch concurrency cap (`_GLOBAL_DISPATCH_SEMAPHORE`).
+- **CLI Enforcement (`cli.py`)**: All CLI modes (`--section`, `--json`, `--list-tools`) enforce `PrivilegePolicy().ensure_unprivileged_process()` and route inspection queries through `ToolDispatcher`.
+
+## 2. Subprocess Execution Hardening (`src/hardwaregpt/security/command_runner.py`)
+
+- **Fixed Allow-Lists**: Only pre-registered `ALLOWED_COMMANDS` and `OPTIONAL_COMMANDS` may run, with immutable `fixed_args`, `shell=False`, and sanitized environment (`PATH=/usr/bin:/bin`, `LC_ALL=C`, `LANG=C`).
+- **Executable Restrictions**: Executables must be normalized absolute paths under `/usr/bin/` or `/bin/`, or an exact match in `EXPLICITLY_APPROVED_EXECUTABLES` (`/usr/sbin/dmidecode`, `/usr/lib/wsl/lib/nvidia-smi`).
+- **Streaming Output Bounds**: `Popen` + `selectors` reads `stdout` and `stderr` in bounded chunks during execution and immediately terminates the process group if either stream exceeds `max_output_bytes`.
+- **Shared Concurrency & Zero Retries**: Default `CommandRunner()` instances share `_GLOBAL_COMMAND_SEMAPHORE` (`max_concurrent=4`); automatic retries are disabled.
+- **Process-Group Termination Limitations**:
+  - Subprocesses launch with `start_new_session=True` (avoiding unsafe `preexec_fn` in multithreaded Python) so `_terminate_process_group` can send `SIGKILL` to the child's process group (`os.killpg`).
+  - **Known Limitation:** If a child process explicitly invokes `setsid()` or `setpgid()` to join a new session or process group, that detached descendant escapes the original process group and cannot be reaped via `os.killpg` without OS cgroups v2 or PID namespaces.
+
+## 3. Filesystem Access & TOCTOU Considerations (`src/hardwaregpt/security/path_reader.py`)
+
+- **Fixed Symbolic Path IDs**: `ApprovedPathReader` accepts only registered `path_id`s (`APPROVED_HARDWARE_PATHS`), rejecting arbitrary paths, traversal, and sensitive tokens (`serial`, `uuid`, `asset`, `mac`).
+- **Symlink & Regular-File Checks**: Legitimate sysfs symlinks (e.g., `/sys/class/dmi/id/*` -> `/sys/devices/virtual/dmi/id/*`) are resolved via `realpath`, checked against approved roots and attribute filenames, and opened component-by-component from `/` using `dir_fd` + `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC` followed by `os.fstat(fd)` (`stat.S_ISREG`) and a `4096`-byte read cap.
+- **Remaining TOCTOU Limitation:** Component-by-component `O_NOFOLLOW` prevents symlink traversal once `realpath` is resolved, **not** all possible races on mutable user-writable directory trees (e.g., directory rename between `realpath` and `open`). On Linux hosts, `/sys/devices/virtual/dmi/id/` is kernel-managed (`sysfs`) and root-owned, mitigating unprivileged directory swaps.
+- **Device Nodes:** `/dev/dxg` supports `os.stat` character/block presence checks only and is never opened or read.
+
+## 4. Least-Privilege Policy, Privacy, and Audit Logging
+
+- **Permission Tiers (`privilege.py`)**: `unprivileged_read_only`, `restricted_privileged` (non-escalating reads only; degrades to `unavailable`), and `prohibited`. Root execution (`geteuid() == 0`) and `sudo`/elevation are rejected.
+- **Privacy Filtering:** Serial numbers, hardware UUIDs, MAC addresses, and asset tags are never exposed in models, CLI, JSON, errors, or logs. Error messages from sensitive commands omit raw stderr, and non-sensitive stderr previews pass through `sanitize_audit_text`.
+- **Audit Logging (`audit_log.py`):** Bounded in-memory ring buffer (`deque`) by default; no disk persistence unless explicitly configured in trusted code (`persist_path`), and untrusted requests cannot alter logging configuration.

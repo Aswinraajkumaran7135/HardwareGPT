@@ -1,0 +1,29 @@
+# HardwareGPT Threat Model (Phases 1–3)
+
+## 1. System Scope & Trust Boundaries
+
+HardwareGPT runs as an unprivileged local Linux process (currently in Ubuntu WSL2) to collect read-only hardware telemetry. Phase 3 establishes the security boundary ahead of future local LLM integration:
+
+- **Untrusted Zone:** Future LLM-generated tool calls, raw JSON payloads (`ToolDispatcher.dispatch_json`), CLI inputs, and malformed/adversarial hardware command outputs.
+- **Trusted Security Boundary:** `ToolDispatcher`, `TOOL_REGISTRY`, `PrivilegePolicy`, `CommandRunner`, `ApprovedPathReader`, and `SecurityAuditLogger`.
+- **Kernel / OS Boundary:** Linux `/usr/bin/*`, explicitly approved optional utilities, `/sys/class/dmi/id/*`, and `/dev/dxg`.
+
+## 2. Protected Assets
+
+1. **Host Integrity:** Preventing arbitrary command execution, shell injection, privilege escalation, or filesystem tampering.
+2. **Confidentiality / Privacy:** Protecting system/board serial numbers, hardware UUIDs, MAC addresses, asset tags, user files, SSH keys, credentials, and environment secrets.
+3. **Availability:** Preventing memory exhaustion, hung subprocesses, or unbounded concurrent subprocess spawning.
+4. **Telemetry Accuracy:** Preventing virtual/paravirtualized WSL2 devices from being misrepresented as physical bare-metal hardware.
+
+## 3. Threat Vectors & Mitigations
+
+| Threat | Mitigation Implemented | Residual Risk / Notes |
+| --- | --- | --- |
+| **Untrusted AI tool call requesting arbitrary binary or shell command** | Static `TOOL_REGISTRY` + immutable `_STATIC_HANDLERS`; `extra="forbid"` & `strict=True` input schemas; `CommandRunner` fixed `CommandSpec` args & `shell=False` | Zero dynamic `eval`/`exec`/`importlib` paths |
+| **Policy override via tool arguments (`sudo`, `timeout`, `persist_path`)** | `_POLICY_OVERRIDE_KEYS` rejection + strict Pydantic schemas reject unknown keys and enforce `tool_def.timeout_seconds` via `_DeadlineRunner` | Policy objects are configured only in trusted host code |
+| **Subprocess memory exhaustion / runaway output** | Streaming `Popen` + `selectors` chunked reads abort immediately when stdout or stderr exceeds `max_output_bytes` | None within single process group |
+| **Hung child or grandchild processes** | `start_new_session=True` + wall-clock deadline + `os.killpg(..., SIGKILL)` | Descendants that deliberately call `setsid()`/`setpgid()` escape process-group kill without cgroups/PID namespaces |
+| **Concurrent request flooding** | Shared `_GLOBAL_DISPATCH_SEMAPHORE` and `_GLOBAL_COMMAND_SEMAPHORE` with bounded acquire timeout | Per-process only (cross-process limits require OS/cgroup controls) |
+| **Path traversal & symlink escape on sysfs reads** | Fixed `path_id` registry, `realpath` root & filename checks, `dir_fd` + `O_NOFOLLOW` walk, `fstat(S_ISREG)` check | Mutable user-writable directories remain subject to directory rename races; production `sysfs` is root-owned |
+| **Privilege escalation / running as root** | `PrivilegePolicy` rejects `geteuid() == 0` in both `ToolDispatcher` and `cli.py`; no `sudo`, setuid, or privileged helper in Phase 3 | Future privileged telemetry requires a separate RPC-scoped helper (documented in `docs/architecture.md`) |
+| **Sensitive identifier leakage in outputs, errors, or logs** | Narrowly scoped queries (`lshw -C ...`, non-identifying `nvidia-smi`), transient parsing, static validation error messages, `may_contain_sensitive_output`, and `SecurityAuditLogger` regex scrubbing | Custom external tools added in future phases must be reviewed individually |
