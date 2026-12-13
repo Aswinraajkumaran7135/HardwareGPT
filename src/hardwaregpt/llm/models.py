@@ -33,10 +33,12 @@ class LLMMessage(BaseModel):
 
     role: LLMRole
     content: str = Field(max_length=65_536)
+    tool_calls: tuple[dict[str, Any], ...] = ()
+    tool_name: str | None = Field(default=None, max_length=128)
 
 
 class ToolCallProposal(BaseModel):
-    """Untrusted tool-call proposal emitted by a model (never executed in Phase 5)."""
+    """Untrusted tool-call proposal emitted by a model."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -61,6 +63,7 @@ class LLMRequest(BaseModel):
     seed: int | None = Field(default=42, ge=0, le=2_147_483_647)
     keep_alive: str | int = "0s"
     tools: tuple[dict[str, Any], ...] = ()
+    timeout_seconds: float | None = Field(default=None, gt=0.0, le=600.0)
 
 
 class InferenceMetrics(BaseModel):

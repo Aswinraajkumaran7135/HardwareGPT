@@ -432,7 +432,14 @@ class OllamaClient:
         )
 
     def _run_inference(self, route: str, req: LLMRequest) -> LLMResponse:
-        acquired = self._semaphore.acquire(timeout=self._semaphore_wait_seconds)
+        started = time.monotonic()
+        total_budget = (
+            min(req.timeout_seconds, self._config.generation_timeout_s)
+            if req.timeout_seconds is not None
+            else self._config.generation_timeout_s
+        )
+        sem_wait = min(self._semaphore_wait_seconds, max(0.05, total_budget))
+        acquired = self._semaphore.acquire(timeout=sem_wait)
         if not acquired:
             return LLMResponse(
                 ok=False,
@@ -443,7 +450,19 @@ class OllamaClient:
                 ),
             )
 
-        started = time.monotonic()
+        elapsed_wait = time.monotonic() - started
+        remaining_budget = total_budget - elapsed_wait
+        if remaining_budget <= 0:
+            self._semaphore.release()
+            return LLMResponse(
+                ok=False,
+                model=req.model,
+                error=LLMError(
+                    code="OllamaTimeoutError",
+                    message="Request deadline expired while waiting for inference slot.",
+                ),
+            )
+
         options: dict[str, Any] = {
             "temperature": req.temperature,
             "num_ctx": req.num_ctx,
@@ -465,7 +484,15 @@ class OllamaClient:
             if req.system:
                 payload["system"] = req.system
         else:
-            payload["messages"] = [{"role": m.role, "content": m.content} for m in req.messages]
+            wire_messages: list[dict[str, Any]] = []
+            for m in req.messages:
+                msg_dict: dict[str, Any] = {"role": m.role, "content": m.content}
+                if m.tool_calls:
+                    msg_dict["tool_calls"] = list(m.tool_calls)
+                if m.tool_name:
+                    msg_dict["tool_name"] = m.tool_name
+                wire_messages.append(msg_dict)
+            payload["messages"] = wire_messages
             if req.tools:
                 payload["tools"] = list(req.tools)
 
@@ -474,7 +501,7 @@ class OllamaClient:
                 "POST",
                 route,
                 body_dict=payload,
-                total_timeout_s=self._config.generation_timeout_s,
+                total_timeout_s=remaining_budget,
                 stream_ndjson=req.stream,
             )
             wall_ms = (time.monotonic() - started) * 1000.0
@@ -614,6 +641,8 @@ class OllamaClient:
         format_json: bool = False,
         stream: bool = False,
         keep_alive: str | int | None = None,
+        num_predict: int | None = None,
+        timeout_seconds: float | None = None,
     ) -> LLMResponse:
         """Call Ollama /api/generate with validated local defaults."""
         req = LLMRequest(
@@ -624,9 +653,10 @@ class OllamaClient:
             stream=stream,
             temperature=self._config.temperature,
             num_ctx=self._config.num_ctx,
-            num_predict=self._config.num_predict,
+            num_predict=self._config.num_predict if num_predict is None else min(num_predict, self._config.num_predict),
             seed=self._config.seed,
             keep_alive=self._config.keep_alive if keep_alive is None else keep_alive,
+            timeout_seconds=timeout_seconds,
         )
         return self._run_inference("/api/generate", req)
 
@@ -638,8 +668,10 @@ class OllamaClient:
         stream: bool = False,
         keep_alive: str | int | None = None,
         tools: tuple[dict[str, Any], ...] = (),
+        num_predict: int | None = None,
+        timeout_seconds: float | None = None,
     ) -> LLMResponse:
-        """Call Ollama /api/chat with role-separated messages and optional mock tool schemas."""
+        """Call Ollama /api/chat with role-separated messages and optional tool schemas."""
         req = LLMRequest(
             model=self._config.model,
             messages=tuple(messages),
@@ -647,12 +679,35 @@ class OllamaClient:
             stream=stream,
             temperature=self._config.temperature,
             num_ctx=self._config.num_ctx,
-            num_predict=self._config.num_predict,
+            num_predict=self._config.num_predict if num_predict is None else min(num_predict, self._config.num_predict),
             seed=self._config.seed,
             keep_alive=self._config.keep_alive if keep_alive is None else keep_alive,
             tools=tools,
+            timeout_seconds=timeout_seconds,
         )
         return self._run_inference("/api/chat", req)
+
+    def unload_model(self, *, timeout_seconds: float = 2.0) -> bool:
+        """Best-effort unload of the configured model via keep_alive=0."""
+        if not self._semaphore.acquire(timeout=min(timeout_seconds, 1.0)):
+            return False
+        try:
+            status, _raw, _ttft = self._request_raw(
+                "POST",
+                "/api/generate",
+                body_dict={
+                    "model": self._config.model,
+                    "prompt": "",
+                    "stream": False,
+                    "keep_alive": 0,
+                },
+                total_timeout_s=max(0.5, timeout_seconds),
+            )
+            return status == 200
+        except Exception:
+            return False
+        finally:
+            self._semaphore.release()
 
 
 def _parse_tool_call(raw_tc: Any) -> ToolCallProposal | None:

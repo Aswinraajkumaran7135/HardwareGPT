@@ -30,11 +30,18 @@ Normalization & Evidence Layer (normalization/)   [Phase 4]
   - envelope.py: AIReadyResponseEnvelope (v1.0.0, <= 64 KiB UTF-8 JSON)
         │
         ▼
-Local LLM Integration Layer (llm/)                [Phase 5 — Non-Executing]
+Local LLM Integration Layer (llm/)                [Phase 5]
   - config.py: literal 127.0.0.1:11434, conservative 4096-ctx defaults
-  - prompts.py & context_budget.py: role separation & token/byte budgeting
-  - client.py: stdlib http.client (no redirects/proxies, wall-clock deadline)
+  - prompts.py & context_budget.py: role separation, tool/turn token+byte budgeting
+  - client.py: stdlib http.client (no redirects/proxies, bounded wall-clock deadlines, unload_model)
   - models.py & benchmark.py: strict responses, benchmarks, mock tool probe
+        │
+        ▼
+Bounded AI Orchestration & Grounding Layer (ai/)  [Phase 6]
+  - tool_schemas.py: native schemas derived from TOOL_REGISTRY + batch validation
+  - orchestrator.py: shared 120s monotonic deadline, max 4 tools, max 3 rounds, bounded keep_alive="60s"
+  - grounding.py: EvidenceFact ledger merge, citation provenance checks, 100% Python device rendering
+  - evaluation.py: 22-question live evaluation suite & keep_alive benchmark
 ```
 
 ## Least-Privilege Policy & Platform Resource Limits

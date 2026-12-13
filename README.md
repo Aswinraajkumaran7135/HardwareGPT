@@ -7,6 +7,7 @@ HardwareGPT is a modular, security-first Python assistant for inspecting Linux h
 - **Phase 3**: Untrusted-input security boundary (`TOOL_REGISTRY`, `ToolDispatcher`), streaming subprocess bounds, `dir_fd` + `O_NOFOLLOW` sysfs reads, `PrivilegePolicy`, and ephemeral `SecurityAuditLogger`.
 - **Phase 4**: Deterministic hardware data normalization, binary/decimal/frequency/MT/s unit conversion, `EvidenceFact` provenance DAG, 10-capability assessment, deterministic non-LLM summaries, and a UTF-8 size-bounded `AIReadyResponseEnvelope` (`schema_version="1.0.0"`).
 - **Phase 5**: User-local Ollama integration (`http://127.0.0.1:11434`, `qwen2.5:3b` CPU inference), stdlib `http.client` security wrapper, conservative context budgeting, cross-unit conflict comparison, non-executing tool-calling probe, and LLM diagnostic CLI commands.
+- **Phase 6**: Bounded AI function calling (`TOOL_REGISTRY` native schemas, pre-execution batch validation), evidence-grounded Python rendering (`hardwaregpt --ask` and `--ask --json`), monotonic 120s deadline enforcement, bounded `keep_alive="60s"` with error unloading, complete 8-category evidence coverage, and 22-question live evaluation.
 
 ## Quick Start (WSL2 Ubuntu)
 
@@ -28,14 +29,20 @@ HardwareGPT is a modular, security-first Python assistant for inspecting Linux h
 .venv/bin/hardwaregpt --llm-test
 .venv/bin/hardwaregpt --llm-benchmark
 
+# Phase 6 evidence-grounded AI hardware Q&A (requires local Ollama + qwen2.5:3b)
+.venv/bin/hardwaregpt --ask "What processor do I have?"
+.venv/bin/hardwaregpt --ask "How much RAM is available?"
+.venv/bin/hardwaregpt --ask "Do I have a dedicated GPU?"
+.venv/bin/hardwaregpt --ask "Can I upgrade my RAM to 32 GB?" --json
+
 # Run default automated test suite (mocked HTTP; Ollama not required)
 .venv/bin/pytest
 
 # Run opt-in live Ollama tests (requires local Ollama server + qwen2.5:3b)
-HARDWAREGPT_LIVE_OLLAMA=1 .venv/bin/pytest tests/test_ollama_live.py
+HARDWAREGPT_LIVE_OLLAMA=1 .venv/bin/pytest tests/test_ollama_live.py tests/test_ai_evaluation_live.py
 ```
 
-Note: `--list-tools` and `--llm-*` commands cannot be combined with `--view` or `--section` (other than defaults).
+Note: `--ask`, `--list-tools`, and `--llm-*` commands cannot be combined with `--view` or `--section` (other than defaults).
 
 ## Documentation
 
@@ -46,6 +53,9 @@ Note: `--list-tools` and `--llm-*` commands cannot be combined with `--view` or 
 - [Model Selection](docs/model_selection.md)
 - [LLM Integration](docs/llm_integration.md)
 - [Benchmark Results](docs/benchmark_results.md)
+- [AI Function Calling](docs/function_calling.md)
+- [Grounded Answers](docs/grounded_answers.md)
+- [AI Evaluation Report](docs/ai_evaluation.md)
 - [Security Controls](docs/security.md)
 - [Threat Model](docs/threat_model.md)
 - [Progress Log](docs/progress.md)

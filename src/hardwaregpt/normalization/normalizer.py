@@ -421,8 +421,62 @@ def normalize_hardware_snapshot(
                     availability_status="available",
                     ts=obs_ts,
                 ),
+                _make_fact(
+                    fact_id="environment.hostname",
+                    component="environment",
+                    attribute="hostname",
+                    value=norm_env.hostname,
+                    unit=None,
+                    fact_kind="directly_observed" if norm_env.hostname else "unknown",
+                    source="uname",
+                    scope=env_scope,
+                    availability_status="available" if norm_env.hostname else "unknown",
+                    ts=obs_ts,
+                ),
+                _make_fact(
+                    fact_id="environment.kernel_release",
+                    component="environment",
+                    attribute="kernel_release",
+                    value=norm_env.kernel_release,
+                    unit=None,
+                    fact_kind="directly_observed" if norm_env.kernel_release else "unknown",
+                    source="uname",
+                    scope=env_scope,
+                    availability_status="available" if norm_env.kernel_release else "unknown",
+                    ts=obs_ts,
+                ),
             ]
         )
+        if norm_env.wsl_version:
+            facts.append(
+                _make_fact(
+                    fact_id="environment.wsl_version",
+                    component="environment",
+                    attribute="wsl_version",
+                    value=norm_env.wsl_version,
+                    unit=None,
+                    fact_kind="directly_observed",
+                    source="uname+proc_version",
+                    scope=env_scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                )
+            )
+        if norm_env.hypervisor_vendor:
+            facts.append(
+                _make_fact(
+                    fact_id="environment.hypervisor_vendor",
+                    component="environment",
+                    attribute="hypervisor_vendor",
+                    value=norm_env.hypervisor_vendor,
+                    unit=None,
+                    fact_kind="directly_observed",
+                    source="lscpu",
+                    scope=env_scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                )
+            )
     else:
         norm_env = NormalizedEnvironment(
             availability_status="not_inspected",
@@ -486,8 +540,47 @@ def normalize_hardware_snapshot(
                     ts=obs_ts,
                     limitations=cpu_limits,
                 ),
+                _make_fact(
+                    fact_id="cpu.architecture",
+                    component="cpu",
+                    attribute="architecture",
+                    value=norm_cpu.architecture,
+                    unit=None,
+                    fact_kind="directly_observed" if norm_cpu.architecture else "unknown",
+                    source="lscpu",
+                    scope=cpu.scope,
+                    availability_status="available" if norm_cpu.architecture else "unknown",
+                    ts=obs_ts,
+                ),
             ]
         )
+        for attr_name, fact_val, unit_str in (
+            ("vendor_id", norm_cpu.vendor_id, None),
+            ("cores_per_socket", norm_cpu.cores_per_socket, "count"),
+            ("threads_per_core", norm_cpu.threads_per_core, "count"),
+            ("sockets", norm_cpu.sockets, "count"),
+            ("l1d_cache", norm_cpu.l1d_cache, None),
+            ("l1i_cache", norm_cpu.l1i_cache, None),
+            ("l2_cache", norm_cpu.l2_cache, None),
+            ("l3_cache", norm_cpu.l3_cache, None),
+            ("hypervisor_vendor", norm_cpu.hypervisor_vendor, None),
+        ):
+            if fact_val is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"cpu.{attr_name}",
+                        component="cpu",
+                        attribute=attr_name,
+                        value=fact_val,
+                        unit=unit_str,
+                        fact_kind="directly_observed",
+                        source="lscpu",
+                        scope=cpu.scope,
+                        availability_status="available",
+                        ts=obs_ts,
+                        limitations=cpu_limits if attr_name in ("cores_per_socket", "threads_per_core", "sockets") else (),
+                    )
+                )
         if norm_freq is not None:
             facts.append(
                 _make_fact(
@@ -589,6 +682,71 @@ def normalize_hardware_snapshot(
                     scope=mem.scope,
                     availability_status="available",
                     ts=obs_ts,
+                    limitations=mem_limits,
+                ),
+                _make_fact(
+                    fact_id="memory.guest.available_gib",
+                    component="memory",
+                    attribute="available_gib",
+                    value=avail_b.binary_gib,
+                    unit="GiB",
+                    fact_kind="derived",
+                    derived_from=("memory.guest.available_bytes",),
+                    source="units.convert_bytes",
+                    scope=mem.scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                    limitations=mem_limits,
+                ),
+                _make_fact(
+                    fact_id="memory.guest.buffers_cached_bytes",
+                    component="memory",
+                    attribute="buffers_cached_bytes",
+                    value=buf_b.raw_bytes,
+                    unit="bytes",
+                    fact_kind="directly_observed",
+                    source="free",
+                    scope=mem.scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                ),
+                _make_fact(
+                    fact_id="memory.guest.swap_total_bytes",
+                    component="memory",
+                    attribute="swap_total_bytes",
+                    value=swap_total_b.raw_bytes,
+                    unit="bytes",
+                    fact_kind="directly_observed",
+                    source="free",
+                    scope=mem.scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                    limitations=mem_limits,
+                ),
+                _make_fact(
+                    fact_id="memory.guest.swap_total_gib",
+                    component="memory",
+                    attribute="swap_total_gib",
+                    value=swap_total_b.binary_gib,
+                    unit="GiB",
+                    fact_kind="derived",
+                    derived_from=("memory.guest.swap_total_bytes",),
+                    source="units.convert_bytes",
+                    scope=mem.scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                ),
+                _make_fact(
+                    fact_id="memory.guest.swap_used_bytes",
+                    component="memory",
+                    attribute="swap_used_bytes",
+                    value=swap_used_b.raw_bytes,
+                    unit="bytes",
+                    fact_kind="directly_observed",
+                    source="free",
+                    scope=mem.scope,
+                    availability_status="available",
+                    ts=obs_ts,
                 ),
             ]
         )
@@ -654,6 +812,66 @@ def normalize_hardware_snapshot(
                         ts=obs_ts,
                     )
                 )
+                facts.append(
+                    _make_fact(
+                        fact_id=f"memory_hardware.module.{idx}.size_gib",
+                        component="memory_hardware",
+                        attribute=f"module_{idx}_size_gib",
+                        value=mod_size.binary_gib,
+                        unit="GiB",
+                        fact_kind="derived",
+                        derived_from=(f"memory_hardware.module.{idx}.size_bytes",),
+                        source="units.convert_bytes",
+                        scope=mh.scope,
+                        availability_status=mh.status,
+                        ts=obs_ts,
+                    )
+                )
+            if norm_mods[-1].memory_type is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"memory_hardware.module.{idx}.memory_type",
+                        component="memory_hardware",
+                        attribute=f"module_{idx}_memory_type",
+                        value=norm_mods[-1].memory_type,
+                        unit=None,
+                        fact_kind="directly_observed",
+                        source="+".join(mh.sources) or "smbios",
+                        scope=mh.scope,
+                        availability_status=mh.status,
+                        ts=obs_ts,
+                    )
+                )
+            if tr is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"memory_hardware.module.{idx}.transfer_rate_mts",
+                        component="memory_hardware",
+                        attribute=f"module_{idx}_transfer_rate_mts",
+                        value=tr.mts,
+                        unit="MT/s",
+                        fact_kind="directly_observed",
+                        source="+".join(mh.sources) or "smbios",
+                        scope=mh.scope,
+                        availability_status=mh.status,
+                        ts=obs_ts,
+                    )
+                )
+            if norm_mods[-1].manufacturer is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"memory_hardware.module.{idx}.manufacturer",
+                        component="memory_hardware",
+                        attribute=f"module_{idx}_manufacturer",
+                        value=norm_mods[-1].manufacturer,
+                        unit=None,
+                        fact_kind="directly_observed",
+                        source="+".join(mh.sources) or "smbios",
+                        scope=mh.scope,
+                        availability_status=mh.status,
+                        ts=obs_ts,
+                    )
+                )
         omitted_mods = max(0, len(mh.modules) - len(norm_mods))
         norm_mh = NormalizedMemoryHardware(
             availability_status=mh.status,
@@ -683,6 +901,21 @@ def normalize_hardware_snapshot(
         )
         facts.append(
             _make_fact(
+                fact_id="memory_hardware.slots_populated",
+                component="memory_hardware",
+                attribute="slots_populated",
+                value=mh.slots_populated,
+                unit="slots" if mh.slots_populated is not None else None,
+                fact_kind="directly_observed" if mh.slots_populated is not None else "unavailable",
+                source="+".join(mh.sources) or "smbios",
+                scope=mh.scope,
+                availability_status=mh.status if mh.slots_populated is not None else "unavailable",
+                ts=obs_ts,
+                limitations=((norm_mh.unavailable_reason,) if norm_mh.unavailable_reason else mh_limits),
+            )
+        )
+        facts.append(
+            _make_fact(
                 fact_id="memory_hardware.max_capacity_bytes",
                 component="memory_hardware",
                 attribute="max_capacity_bytes",
@@ -696,6 +929,23 @@ def normalize_hardware_snapshot(
                 limitations=((norm_mh.unavailable_reason,) if norm_mh.unavailable_reason else mh_limits),
             )
         )
+        if max_cap_norm is not None:
+            facts.append(
+                _make_fact(
+                    fact_id="memory_hardware.max_capacity_gib",
+                    component="memory_hardware",
+                    attribute="max_capacity_gib",
+                    value=max_cap_norm.binary_gib,
+                    unit="GiB",
+                    fact_kind="derived",
+                    derived_from=("memory_hardware.max_capacity_bytes",),
+                    source="units.convert_bytes",
+                    scope=mh.scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                    limitations=mh_limits,
+                )
+            )
     else:
         norm_mh = NormalizedMemoryHardware(availability_status="not_inspected", scope="unknown")
 
@@ -733,6 +983,38 @@ def normalize_hardware_snapshot(
                     else (),
                 )
             )
+            facts.append(
+                _make_fact(
+                    fact_id=f"storage.block.{idx}.size_gib",
+                    component="storage",
+                    attribute=f"block_{norm_dev.name}_size_gib",
+                    value=dev_size.binary_gib,
+                    unit="GiB",
+                    fact_kind="derived",
+                    derived_from=(f"storage.block.{idx}.size_bytes",),
+                    source="units.convert_bytes",
+                    scope=st.scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                    limitations=("Virtual disk capacity does not equal physical SSD capacity.",)
+                    if dev.is_virtual_disk
+                    else (),
+                )
+            )
+            facts.append(
+                _make_fact(
+                    fact_id=f"storage.block.{idx}.is_virtual_disk",
+                    component="storage",
+                    attribute=f"block_{norm_dev.name}_is_virtual_disk",
+                    value=norm_dev.is_virtual_disk,
+                    unit=None,
+                    fact_kind="directly_observed",
+                    source="lsblk",
+                    scope=st.scope,
+                    availability_status="available",
+                    ts=obs_ts,
+                )
+            )
 
         # Sort filesystems so primary roots and Windows host drives come before runtime tmpfs mounts.
         priority_order = {
@@ -762,20 +1044,103 @@ def normalize_hardware_snapshot(
             )
             norm_fs_list.append(norm_fs)
             if fs.classification in ("wsl_virtual_root", "linux_filesystem", "windows_host_drive"):
-                facts.append(
-                    _make_fact(
-                        fact_id=f"storage.fs.{idx}.size_bytes",
-                        component="storage",
-                        attribute=f"mount_{norm_fs.target}_size_bytes",
-                        value=sz.raw_bytes,
-                        unit="bytes",
-                        fact_kind="directly_observed",
-                        source="df",
-                        scope=st.scope,
-                        availability_status="available",
-                        ts=obs_ts,
-                    )
+                facts.extend(
+                    [
+                        _make_fact(
+                            fact_id=f"storage.fs.{idx}.size_bytes",
+                            component="storage",
+                            attribute=f"mount_{norm_fs.target}_size_bytes",
+                            value=sz.raw_bytes,
+                            unit="bytes",
+                            fact_kind="directly_observed",
+                            source="df",
+                            scope=st.scope,
+                            availability_status="available",
+                            ts=obs_ts,
+                        ),
+                        _make_fact(
+                            fact_id=f"storage.fs.{idx}.size_gib",
+                            component="storage",
+                            attribute=f"mount_{norm_fs.target}_size_gib",
+                            value=sz.binary_gib,
+                            unit="GiB",
+                            fact_kind="derived",
+                            derived_from=(f"storage.fs.{idx}.size_bytes",),
+                            source="units.convert_bytes",
+                            scope=st.scope,
+                            availability_status="available",
+                            ts=obs_ts,
+                        ),
+                        _make_fact(
+                            fact_id=f"storage.fs.{idx}.used_bytes",
+                            component="storage",
+                            attribute=f"mount_{norm_fs.target}_used_bytes",
+                            value=us.raw_bytes,
+                            unit="bytes",
+                            fact_kind="directly_observed",
+                            source="df",
+                            scope=st.scope,
+                            availability_status="available",
+                            ts=obs_ts,
+                        ),
+                        _make_fact(
+                            fact_id=f"storage.fs.{idx}.available_bytes",
+                            component="storage",
+                            attribute=f"mount_{norm_fs.target}_available_bytes",
+                            value=av.raw_bytes,
+                            unit="bytes",
+                            fact_kind="directly_observed",
+                            source="df",
+                            scope=st.scope,
+                            availability_status="available",
+                            ts=obs_ts,
+                        ),
+                        _make_fact(
+                            fact_id=f"storage.fs.{idx}.available_gib",
+                            component="storage",
+                            attribute=f"mount_{norm_fs.target}_available_gib",
+                            value=av.binary_gib,
+                            unit="GiB",
+                            fact_kind="derived",
+                            derived_from=(f"storage.fs.{idx}.available_bytes",),
+                            source="units.convert_bytes",
+                            scope=st.scope,
+                            availability_status="available",
+                            ts=obs_ts,
+                        ),
+                        _make_fact(
+                            fact_id=f"storage.fs.{idx}.classification",
+                            component="storage",
+                            attribute=f"mount_{norm_fs.target}_classification",
+                            value=fs.classification,
+                            unit=None,
+                            fact_kind="directly_observed",
+                            source="df",
+                            scope=st.scope,
+                            availability_status="available",
+                            ts=obs_ts,
+                        ),
+                    ]
                 )
+                if ut.percent is not None:
+                    facts.append(
+                        _make_fact(
+                            fact_id=f"storage.fs.{idx}.utilization_percent",
+                            component="storage",
+                            attribute=f"mount_{norm_fs.target}_utilization_percent",
+                            value=ut.percent,
+                            unit="percent",
+                            fact_kind="derived",
+                            derived_from=(
+                                f"storage.fs.{idx}.used_bytes",
+                                f"storage.fs.{idx}.size_bytes",
+                            ),
+                            source="units.compute_utilization",
+                            scope=st.scope,
+                            availability_status="available",
+                            ts=obs_ts,
+                        )
+                    )
 
         norm_storage = NormalizedStorage(
             availability_status="available" if (norm_devs or norm_fs_list) else "unavailable",
@@ -830,6 +1195,51 @@ def normalize_hardware_snapshot(
                     ts=obs_ts,
                 )
             )
+            if norm_dev.vendor is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"gpu.physical.{idx}.vendor",
+                        component="gpu",
+                        attribute=f"physical_gpu_{idx}_vendor",
+                        value=norm_dev.vendor,
+                        unit=None,
+                        fact_kind="directly_observed",
+                        source=norm_dev.source,
+                        scope=norm_dev.scope,
+                        availability_status="available",
+                        ts=obs_ts,
+                    )
+                )
+            if norm_dev.driver is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"gpu.physical.{idx}.driver",
+                        component="gpu",
+                        attribute=f"physical_gpu_{idx}_driver",
+                        value=norm_dev.driver,
+                        unit=None,
+                        fact_kind="directly_observed",
+                        source=norm_dev.source,
+                        scope=norm_dev.scope,
+                        availability_status="available",
+                        ts=obs_ts,
+                    )
+                )
+            if norm_dev.driver_version is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"gpu.physical.{idx}.driver_version",
+                        component="gpu",
+                        attribute=f"physical_gpu_{idx}_driver_version",
+                        value=norm_dev.driver_version,
+                        unit=None,
+                        fact_kind="directly_observed",
+                        source=norm_dev.source,
+                        scope=norm_dev.scope,
+                        availability_status="available",
+                        ts=obs_ts,
+                    )
+                )
             if dev.vram_total_mb is not None and vram_bytes_norm is not None:
                 facts.extend(
                     [
@@ -894,6 +1304,38 @@ def normalize_hardware_snapshot(
                     limitations=gpu_limits,
                 )
             )
+            if norm_v.vendor is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"gpu.virtual.{idx}.vendor",
+                        component="gpu",
+                        attribute=f"virtual_adapter_{idx}_vendor",
+                        value=norm_v.vendor,
+                        unit=None,
+                        fact_kind="directly_observed",
+                        source=norm_v.source,
+                        scope=norm_v.scope,
+                        availability_status="partial",
+                        ts=obs_ts,
+                        limitations=gpu_limits,
+                    )
+                )
+            if norm_v.driver is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"gpu.virtual.{idx}.driver",
+                        component="gpu",
+                        attribute=f"virtual_adapter_{idx}_driver",
+                        value=norm_v.driver,
+                        unit=None,
+                        fact_kind="directly_observed",
+                        source=norm_v.source,
+                        scope=norm_v.scope,
+                        availability_status="partial",
+                        ts=obs_ts,
+                        limitations=gpu_limits,
+                    )
+                )
 
         if gpu.dxg_interface_present:
             facts.append(
@@ -964,21 +1406,56 @@ def normalize_hardware_snapshot(
             unavailable_reason=sanitize_hardware_string(mb.unavailable_reason),
             limitations=mb_limits,
         )
-        facts.append(
-            _make_fact(
-                fact_id="motherboard.model",
-                component="motherboard",
-                attribute="model",
-                value=norm_mb.model,
-                unit=None,
-                fact_kind="directly_observed" if norm_mb.model else "unavailable",
-                source="+".join(norm_mb.sources) or "sysfs_dmi",
-                scope=mb.scope,
-                availability_status=mb.status,
-                ts=obs_ts,
-                limitations=((norm_mb.unavailable_reason,) if norm_mb.unavailable_reason else mb_limits),
-            )
+        facts.extend(
+            [
+                _make_fact(
+                    fact_id="motherboard.manufacturer",
+                    component="motherboard",
+                    attribute="manufacturer",
+                    value=norm_mb.manufacturer,
+                    unit=None,
+                    fact_kind="directly_observed" if norm_mb.manufacturer else "unavailable",
+                    source="+".join(norm_mb.sources) or "sysfs_dmi",
+                    scope=mb.scope,
+                    availability_status="available" if norm_mb.manufacturer else "unavailable",
+                    ts=obs_ts,
+                    limitations=((norm_mb.unavailable_reason,) if norm_mb.unavailable_reason else mb_limits),
+                ),
+                _make_fact(
+                    fact_id="motherboard.model",
+                    component="motherboard",
+                    attribute="model",
+                    value=norm_mb.model,
+                    unit=None,
+                    fact_kind="directly_observed" if norm_mb.model else "unavailable",
+                    source="+".join(norm_mb.sources) or "sysfs_dmi",
+                    scope=mb.scope,
+                    availability_status=mb.status,
+                    ts=obs_ts,
+                    limitations=((norm_mb.unavailable_reason,) if norm_mb.unavailable_reason else mb_limits),
+                ),
+            ]
         )
+        for mb_attr, mb_val in (
+            ("version", norm_mb.version),
+            ("system_vendor", norm_mb.system_vendor),
+            ("system_product", norm_mb.system_product),
+        ):
+            if mb_val is not None:
+                facts.append(
+                    _make_fact(
+                        fact_id=f"motherboard.{mb_attr}",
+                        component="motherboard",
+                        attribute=mb_attr,
+                        value=mb_val,
+                        unit=None,
+                        fact_kind="directly_observed",
+                        source="+".join(norm_mb.sources) or "sysfs_dmi",
+                        scope=mb.scope,
+                        availability_status="available",
+                        ts=obs_ts,
+                    )
+                )
     else:
         norm_mb = NormalizedMotherboard(availability_status="not_inspected", scope="unknown")
 
@@ -996,20 +1473,48 @@ def normalize_hardware_snapshot(
             unavailable_reason=sanitize_hardware_string(bios.unavailable_reason),
             limitations=bios_limits,
         )
-        facts.append(
-            _make_fact(
-                fact_id="bios.vendor",
-                component="bios",
-                attribute="vendor",
-                value=norm_bios.vendor,
-                unit=None,
-                fact_kind="directly_observed" if norm_bios.vendor else "unavailable",
-                source="+".join(norm_bios.sources) or "sysfs_dmi",
-                scope=bios.scope,
-                availability_status=bios.status,
-                ts=obs_ts,
-                limitations=((norm_bios.unavailable_reason,) if norm_bios.unavailable_reason else bios_limits),
-            )
+        facts.extend(
+            [
+                _make_fact(
+                    fact_id="bios.vendor",
+                    component="bios",
+                    attribute="vendor",
+                    value=norm_bios.vendor,
+                    unit=None,
+                    fact_kind="directly_observed" if norm_bios.vendor else "unavailable",
+                    source="+".join(norm_bios.sources) or "sysfs_dmi",
+                    scope=bios.scope,
+                    availability_status="available" if norm_bios.vendor else "unavailable",
+                    ts=obs_ts,
+                    limitations=((norm_bios.unavailable_reason,) if norm_bios.unavailable_reason else bios_limits),
+                ),
+                _make_fact(
+                    fact_id="bios.version",
+                    component="bios",
+                    attribute="version",
+                    value=norm_bios.version,
+                    unit=None,
+                    fact_kind="directly_observed" if norm_bios.version else "unavailable",
+                    source="+".join(norm_bios.sources) or "sysfs_dmi",
+                    scope=bios.scope,
+                    availability_status="available" if norm_bios.version else "unavailable",
+                    ts=obs_ts,
+                    limitations=((norm_bios.unavailable_reason,) if norm_bios.unavailable_reason else bios_limits),
+                ),
+                _make_fact(
+                    fact_id="bios.release_date",
+                    component="bios",
+                    attribute="release_date",
+                    value=norm_bios.release_date,
+                    unit=None,
+                    fact_kind="directly_observed" if norm_bios.release_date else "unavailable",
+                    source="+".join(norm_bios.sources) or "sysfs_dmi",
+                    scope=bios.scope,
+                    availability_status="available" if norm_bios.release_date else "unavailable",
+                    ts=obs_ts,
+                    limitations=((norm_bios.unavailable_reason,) if norm_bios.unavailable_reason else bios_limits),
+                ),
+            ]
         )
     else:
         norm_bios = NormalizedBios(availability_status="not_inspected", scope="unknown")

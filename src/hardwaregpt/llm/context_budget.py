@@ -341,3 +341,101 @@ def evaluate_budget_accuracy(
         delta_tokens=delta,
         estimator_was_conservative=(estimated_prompt_tokens >= reported_prompt_eval_count),
     )
+
+
+TOOL_FRAMING_OVERHEAD_TOKENS: int = 24
+
+
+class RequestBudgetReport(BaseModel):
+    """Pre-flight token and UTF-8 byte budget verification for native tool-calling turns."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    estimated_prompt_tokens: int
+    estimated_tool_schema_tokens: int
+    estimated_message_tokens: int
+    reserved_output_tokens: int
+    num_ctx: int
+    remaining_token_headroom: int
+    serialized_request_bytes: int
+    max_request_bytes: int
+
+
+def estimate_chat_request_tokens(
+    messages: Sequence[LLMMessage],
+    *,
+    tools: Sequence[dict[str, object]] = (),
+    estimator: TokenEstimator | None = None,
+) -> tuple[int, int, int, int]:
+    """Return (total_tokens, message_tokens, tool_schema_tokens, wire_utf8_bytes)."""
+    counter = estimator or ConservativeTokenEstimator()
+    msg_tokens = CHAT_FRAMING_OVERHEAD_TOKENS
+    wire_msgs: list[dict[str, object]] = []
+    for msg in messages:
+        msg_tokens += MESSAGE_TEMPLATE_OVERHEAD_TOKENS + counter.count_tokens(msg.content)
+        item: dict[str, object] = {"role": msg.role, "content": msg.content}
+        if msg.tool_calls:
+            tc_text = json.dumps(list(msg.tool_calls), ensure_ascii=False, separators=(",", ":"))
+            msg_tokens += counter.count_tokens(tc_text) + 8
+            item["tool_calls"] = list(msg.tool_calls)
+        if msg.tool_name:
+            msg_tokens += counter.count_tokens(msg.tool_name) + 2
+            item["tool_name"] = msg.tool_name
+        wire_msgs.append(item)
+
+    tool_tokens = 0
+    if tools:
+        tools_text = json.dumps(list(tools), ensure_ascii=False, separators=(",", ":"))
+        tool_tokens = TOOL_FRAMING_OVERHEAD_TOKENS + counter.count_tokens(tools_text)
+
+    wire_payload: dict[str, object] = {"messages": wire_msgs}
+    if tools:
+        wire_payload["tools"] = list(tools)
+    wire_bytes = len(json.dumps(wire_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return (msg_tokens + tool_tokens, msg_tokens, tool_tokens, wire_bytes)
+
+
+def verify_chat_request_budget(
+    messages: Sequence[LLMMessage],
+    *,
+    tools: Sequence[dict[str, object]] = (),
+    num_ctx: int,
+    reserved_output_tokens: int,
+    max_request_bytes: int,
+    estimator: TokenEstimator | None = None,
+) -> RequestBudgetReport:
+    """Validate that messages + native tool schemas + reserved output fit strictly inside budgets."""
+    if isinstance(num_ctx, bool) or not isinstance(num_ctx, int) or num_ctx <= 0:
+        raise ContextBudgetError("Context limit (num_ctx) must be a positive integer.")
+    if reserved_output_tokens >= num_ctx:
+        raise ContextBudgetError(
+            f"Reserved output tokens ({reserved_output_tokens}) must be smaller than num_ctx ({num_ctx})."
+        )
+    total_tokens, msg_tokens, tool_tokens, wire_bytes = estimate_chat_request_tokens(
+        messages,
+        tools=tools,
+        estimator=estimator,
+    )
+    # Leave ~15% wire overhead for Ollama JSON wrapper keys/options alongside messages+tools.
+    effective_wire_limit = max(1024, max_request_bytes - 512)
+    if wire_bytes > effective_wire_limit:
+        raise ContextBudgetError(
+            f"Serialized chat messages and tool schemas ({wire_bytes} UTF-8 bytes) exceed "
+            f"safe request limit ({effective_wire_limit} bytes)."
+        )
+    headroom = num_ctx - (total_tokens + reserved_output_tokens)
+    if headroom < 0:
+        raise ContextBudgetError(
+            f"Estimated prompt tokens ({total_tokens}) plus reserved output ({reserved_output_tokens}) "
+            f"exceeds context window ({num_ctx})."
+        )
+    return RequestBudgetReport(
+        estimated_prompt_tokens=total_tokens,
+        estimated_tool_schema_tokens=tool_tokens,
+        estimated_message_tokens=msg_tokens,
+        reserved_output_tokens=reserved_output_tokens,
+        num_ctx=num_ctx,
+        remaining_token_headroom=headroom,
+        serialized_request_bytes=wire_bytes,
+        max_request_bytes=max_request_bytes,
+    )

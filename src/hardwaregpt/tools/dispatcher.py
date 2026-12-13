@@ -402,6 +402,8 @@ class ToolDispatcher:
         self,
         tool_id: object,
         arguments: Mapping[str, Any] | None = None,
+        *,
+        timeout_budget_seconds: float | None = None,
     ) -> ToolDispatchResponse:
         """Validate tool_id, arguments, and policy, then execute via immutable mapping."""
         started = time.perf_counter()
@@ -508,7 +510,22 @@ class ToolDispatcher:
             )
 
         handler = self._handlers[tool_id]
-        acquired = self._concurrency_semaphore.acquire(timeout=self._concurrency_wait_seconds)
+        effective_timeout = tool_def.timeout_seconds
+        sem_wait = self._concurrency_wait_seconds
+        if timeout_budget_seconds is not None:
+            if timeout_budget_seconds <= 0:
+                return self._reject(
+                    raw_tool_id=tool_id,
+                    code="CommandTimeoutError",
+                    message="Overall request deadline expired before tool execution.",
+                    started=started,
+                    status="error",
+                    permission_tier=tool_def.required_permission,
+                )
+            effective_timeout = min(tool_def.timeout_seconds, float(timeout_budget_seconds))
+            sem_wait = min(self._concurrency_wait_seconds, effective_timeout)
+
+        acquired = self._concurrency_semaphore.acquire(timeout=sem_wait)
         if not acquired:
             return self._reject(
                 raw_tool_id=tool_id,
@@ -519,17 +536,17 @@ class ToolDispatcher:
                 permission_tier=tool_def.required_permission,
             )
 
-        deadline = time.monotonic() + tool_def.timeout_seconds
+        deadline = time.monotonic() + effective_timeout
         scoped_runner = _DeadlineRunner(
             self._runner,
             deadline_monotonic=deadline,
-            tool_timeout=tool_def.timeout_seconds,
+            tool_timeout=effective_timeout,
         )
         try:
             result_model = handler(validated_args, scoped_runner, self._path_reader)  # type: ignore[arg-type]
             if time.monotonic() > deadline:
                 raise CommandTimeoutError(
-                    f"Tool execution exceeded {tool_def.timeout_seconds:.2f}s timeout budget."
+                    f"Tool execution exceeded {effective_timeout:.2f}s timeout budget."
                 )
             validated_output = tool_def.output_model.model_validate(result_model)
             data = validated_output.model_dump(mode="json")

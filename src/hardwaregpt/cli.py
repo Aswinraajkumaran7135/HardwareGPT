@@ -8,6 +8,8 @@ import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
 
+from hardwaregpt.ai.config import OrchestrationConfig
+from hardwaregpt.ai.orchestrator import HardwareAssistantOrchestrator
 from hardwaregpt.inspectors.bios import inspect_bios
 from hardwaregpt.inspectors.cpu import inspect_cpu
 from hardwaregpt.inspectors.environment import inspect_environment
@@ -400,7 +402,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model",
         default=None,
-        help="Select approved local Ollama model tag for LLM commands (default: qwen2.5:3b).",
+        help="Select approved local Ollama model tag for --ask or --llm-* commands (default: qwen2.5:3b).",
+    )
+    parser.add_argument(
+        "--ask",
+        default=None,
+        help="Ask a natural-language hardware question grounded in approved Linux inspection tools.",
     )
     return parser
 
@@ -625,6 +632,46 @@ def _run_llm_cli_command(args: argparse.Namespace) -> int:
     return 1
 
 
+def _run_ask_cli_command(args: argparse.Namespace, policy: PrivilegePolicy) -> int:
+    try:
+        llm_cfg = LLMConfig(model=args.model) if args.model is not None else LLMConfig()
+        orch_cfg = OrchestrationConfig()
+    except ValueError as exc:
+        print(f"Invalid AI configuration: {exc}", file=sys.stderr)
+        return 2
+
+    client = OllamaClient(config=llm_cfg)
+    dispatcher = ToolDispatcher(privilege_policy=policy)
+    orchestrator = HardwareAssistantOrchestrator(
+        client=client,
+        dispatcher=dispatcher,
+        config=orch_cfg,
+    )
+    envelope = orchestrator.ask(args.ask)
+
+    if args.json:
+        print(envelope.model_dump_json(indent=2))
+    else:
+        print(f"HardwareGPT Answer [{envelope.answer_status.upper()}]")
+        print("=" * 64)
+        print(envelope.answer_text)
+        if envelope.verified_facts:
+            fact_ids = ", ".join(f.fact_id for f in envelope.verified_facts[:8])
+            more = f" (+{len(envelope.verified_facts) - 8} more)" if len(envelope.verified_facts) > 8 else ""
+            print(f"\nVerified Evidence ({len(envelope.verified_facts)} facts): {fact_ids}{more}")
+        if envelope.hardware_scopes:
+            print(f"Hardware Scope(s): {', '.join(envelope.hardware_scopes)}")
+        if envelope.tool_executions:
+            tools_str = ", ".join(f"{t.tool_id}[{t.status}]" for t in envelope.tool_executions)
+            print(f"Tools Executed: {tools_str}")
+        if envelope.warnings:
+            print("Warnings:")
+            for w in envelope.warnings:
+                print(f"  - {w}")
+
+    return 1 if envelope.answer_status == "error" else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point."""
     parser = build_parser()
@@ -638,14 +685,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.llm_benchmark,
     )
     llm_count = sum(1 for flag in llm_flags if flag)
+    ask_active = args.ask is not None
+
+    if ask_active and llm_count > 0:
+        parser.error("--ask cannot be combined with --llm-* commands.")
+    if ask_active and (args.list_tools or args.view != "standard" or args.section != "all"):
+        parser.error("--ask cannot be combined with --list-tools, --view, or --section.")
     if llm_count > 1:
         parser.error("Only one --llm-* command may be specified at a time.")
     if llm_count == 1 and (
         args.list_tools or args.view != "standard" or args.section != "all"
     ):
         parser.error("--llm-* commands cannot be combined with --list-tools, --view, or --section.")
-    if llm_count == 0 and args.model is not None:
-        parser.error("--model can only be used with --llm-* commands.")
+    if llm_count == 0 and not ask_active and args.model is not None:
+        parser.error("--model can only be used with --ask or --llm-* commands.")
 
     if args.list_tools and (args.view != "standard" or args.section != "all"):
         parser.error("--list-tools cannot be combined with --view or --section.")
@@ -656,6 +709,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except PrivilegeViolationError as exc:
         print(f"Security policy violation: {exc}", file=sys.stderr)
         return 1
+
+    if ask_active:
+        return _run_ask_cli_command(args, policy)
 
     if llm_count == 1:
         return _run_llm_cli_command(args)
