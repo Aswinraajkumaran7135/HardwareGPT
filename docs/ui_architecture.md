@@ -46,4 +46,13 @@ src/hardwaregpt/ui/
 - `_SessionRequestGuard` inside `HardwareGPTService` attaches a per-session `threading.Lock`, `in_flight` flag, recent `submission_token` deduplication ring (size 32), and `session_epoch` comparison before and after `ConversationManager.handle_turn()`.
 - Replayed reruns with the same token or concurrent requests in the same browser session are rejected before reaching `OllamaClient`.
 - If a session is reset/expired mid-request (`epoch_changed=True`), stale results are discarded instead of polluting reset UI state.
-- CPU inference runs synchronously with an explicit `30–90s` expectation banner; clicking Cancel in-flight mid-generation cannot halt Ollama C++ server generation immediately (documented client-side HTTP cancellation boundary).
+- CPU inference runs synchronously; clicking Cancel in-flight mid-generation cannot halt Ollama C++ server generation immediately (documented client-side HTTP cancellation boundary).
+
+## 5. Phase 9 UI/UX, Structured Presentation & Streamlit Caveats
+
+- **Original Branding (`ui/assets.py`):** Locally bundled microchip SVG (`HARDWAREGPT_LOGO_SVG`) + data-URI favicon (`HARDWAREGPT_FAVICON_DATA_URI`) with zero external fonts, CDNs, or network requests.
+- **Immediate Welcome Transition (`ui/chat.py`, `session_state.py`):** Uses a two-stage pending-prompt state (`KEY_PENDING_PROMPT` + `KEY_PENDING_TOKEN` -> immediate `st.rerun()`) so the welcome screen & 6 suggested cards disappear before execution runs, showing the right-aligned user bubble, disabled chat input, and honest spinner immediately.
+- **Multiline Sanitization & `StructuredAnswerPresentation` (`ui/theme.py`, `ai/presentation.py`):** `sanitize_multiline_hardware_string()` preserves paragraphs and bullets while stripping ANSI/Bidi/HTML/SVG/Markdown images & links; `SpecCardItem` strips translate internal tokens (`wsl_virtual_guest`) into plain-English labels.
+- **Streamlit Platform Limitations:**
+  - `.stAppDeployButton` CSS hides the Deploy button while keeping Streamlit's `⋮` Main Menu visible; pinning `--theme.*` CLI flags guarantees consistent Dark mode from `/tmp` across OS themes, which causes Streamlit 1.68.0 to omit the runtime Theme switcher from `⋮` while Light theme was independently verified cleanly without custom theme flags.
+  - Streamlit natively manages `st.chat_input` bottom docking and rerun scrolling without arbitrary JavaScript injection.

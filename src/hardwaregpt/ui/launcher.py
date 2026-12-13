@@ -77,8 +77,6 @@ def build_streamlit_launch_command(
         "true",
         "--browser.gatherUsageStats",
         "false",
-        "--client.toolbarMode",
-        "minimal",
         "--theme.base",
         "dark",
         "--theme.primaryColor",

@@ -61,3 +61,11 @@ Verified interactively in Chrome DevTools against `http://localhost:8501` (`127.
   - **Reset Memory** cleared UI history (`Session turns committed: 0`, `Turns shown: 0 / 8`).
 - **Responsive Mobile Viewport & Light Theme:** Verified clean card/sidebar collapse at `390x844` without overlap, and verified crisp readable contrast after toggling Streamlit `Settings -> Theme -> Light`.
 - **Multi-Tab Browser Isolation:** Opened a second tab to `http://localhost:8501` and confirmed empty chat state (`0 / 8` turns, `0.0 / 128 KiB`) and `[NOT INSPECTED]` dashboard state independently of Tab 1 (`20.1 / 128 KiB`).
+
+## 4. Phase 9 Automated & Live Chrome QA Verification
+
+- **Automated Test Suite (Phase 9):** `273 passed, 5 skipped` (`test_phase9a_router_and_hybrid.py`, `test_phase9b_presentation.py`, `test_phase9c_ui_ux.py`, `test_phase9d_evaluation_mocked.py`).
+- **Live Chrome DevTools QA (Phase 9):**
+  - Verified Dark-first load, aligned `38x38` microchip SVG branding, distinct icons across all 10 sidebar options, hidden `Deploy` button, `⋮` main menu, 6 untruncated suggested cards, honest status footer (`HardwareGPT v0.1.0`), `0` console errors, `0` external HTTP requests.
+  - Verified immediate welcome disappearance & fast deterministic structured replies: `"Tell me about my CPU"` (`104 ms`), follow-up `"How many cores does it have?"` (`143 ms`), `"How much RAM do I have?"` (`32 ms`), and plural CPU switch `"Are those 12 logical CPUs guaranteed to be 12 physical cores, and why?"` (`112.70 s` via `Hybrid AI + Verified Telemetry`, `Active topic: cpu`).
+  - Verified general explanation (`"What does sudo mean in Linux?"` in `23.22 s`), XSS / Markdown payload neutralization (`<script>alert(1)</script> ![exfil](https://evil.invalid/track.png)` -> `0` alerts, `127` requests, `0` to `evil.invalid`), `Reset Memory`, `New Chat` welcome restoration, `768x1024` tablet & `390x844` mobile viewports, and 2-tab browser isolation.

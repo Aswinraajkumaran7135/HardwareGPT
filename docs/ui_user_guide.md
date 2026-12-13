@@ -27,7 +27,7 @@ pip install -e '.[ui]'
 
 ## 2. Pages & Navigation
 
-1. **AI Assistant:** Multi-turn hardware Q&A powered by local Ollama (`qwen2.5:3b`, CPU inference), quick suggested prompts, `New Conversation` / `Reset Memory` buttons, topic/clarification tracker, latency display, hardware scope notes, and expandable `Verified Evidence & Provenance` table.
+1. **AI Assistant:** Welcome screen with microchip logo & 6 untruncated suggested cards -> transitions immediately on first submission into Conversation Mode with right-aligned user bubbles, left-aligned structured answers (`SpecCardItem` cards, tables, bullets, plain-English explanations, expandable evidence & technical details, contextual follow-ups), `New Chat` / `Reset Memory` controls, and `< 200 ms` deterministic hardware replies (even when Ollama is offline).
 2. **System Overview:** Full read-only snapshot (`Inspect Full System`) covering environment scope, CPU, guest memory, storage summary, GPU scope note, and motherboard/BIOS availability.
 3. **Processor:** CPU model, vendor, architecture, logical CPUs, cores/threads, cache hierarchy, virtualization vendor.
 4. **Memory:** Two strictly separated sections: Kernel/Guest RAM & swap allocation vs. Physical DIMM slot/capacity availability (`Unavailable` when SMBIOS tables are inaccessible).

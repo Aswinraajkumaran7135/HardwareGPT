@@ -63,16 +63,21 @@ STATIC_UI_CSS: str = """
     font-size: 0.80rem;
     opacity: 0.84;
 }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(1) p::before { content: "💬  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(2) p::before { content: "🖥️  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(3) p::before { content: "⚙️  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(4) p::before { content: "🧠  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(5) p::before { content: "💾  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(6) p::before { content: "🎮  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(7) p::before { content: "🔌  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(8) p::before { content: "🛡️  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(9) p::before { content: "🔒  "; }
-[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(10) p::before { content: "ℹ️  "; }
+.hwgpt-sb-logo svg {
+    width: 38px !important;
+    height: 38px !important;
+    display: block;
+}
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(1) p::before { content: "💬  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(2) p::before { content: "🖥️  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(3) p::before { content: "⚙️  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(4) p::before { content: "🧠  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(5) p::before { content: "💾  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(6) p::before { content: "🎮  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(7) p::before { content: "🔌  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(8) p::before { content: "🛡️  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(9) p::before { content: "🔒  "; }
+[data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(10) p::before { content: "ℹ️  "; }
 </style>
 """
 

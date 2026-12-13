@@ -124,6 +124,6 @@ def render_about_page(
     )
 
     st_module.caption(
-        f"UI Version: Phase 8 | Endpoint: http://{config.bind_address}:{config.port} | "
+        f"UI Version: Phase 9 | Endpoint: http://{config.bind_address}:{config.port} | "
         f"Model: {service.llm_config.model} (CPU, Q4_K_M)"
     )

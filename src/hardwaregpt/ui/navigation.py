@@ -69,7 +69,7 @@ def render_sidebar(
     with st_module.sidebar:
         st_module.markdown(
             f"<div style='display:flex;align-items:center;gap:10px;padding-bottom:0.25rem;'>"
-            f"<div style='width:36px;height:36px;flex-shrink:0;'>{HARDWAREGPT_LOGO_SVG}</div>"
+            f"<div class='hwgpt-sb-logo' style='width:38px;height:38px;flex-shrink:0;'>{HARDWAREGPT_LOGO_SVG}</div>"
             f"<div><div style='font-weight:700;font-size:1.12rem;line-height:1.2;'>HardwareGPT</div>"
             f"<div style='font-size:0.78rem;opacity:0.75;'>Linux Hardware Assistant</div></div>"
             f"</div>",

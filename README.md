@@ -10,6 +10,7 @@ HardwareGPT is a modular, security-first Python assistant for inspecting Linux h
 - **Phase 6**: Bounded AI function calling (`TOOL_REGISTRY` native schemas, pre-execution batch validation), evidence-grounded Python rendering (`hardwaregpt --ask` and `--ask --json`), monotonic 120s deadline enforcement, bounded `keep_alive="60s"` with error unloading, complete 8-category evidence coverage, and 22-question live evaluation.
 - **Phase 7**: Session-only ephemeral conversation memory (`src/hardwaregpt/conversation/`), deterministic follow-up & ambiguity resolution (`clarification_required`), fact-level freshness & turn-qualified historical provenance (`t{n}.*`), `<= 256`-token compact conversation context, and interactive `hardwaregpt --chat` (`/help`, `/reset`, `/context`, `/exit`).
 - **Phase 8**: Local Streamlit Web UI (`src/hardwaregpt/ui/`, `127.0.0.1:8501`, optional `hardwaregpt[ui]` with `streamlit==1.68.0`), 10-page hardware & AI dashboard, per-browser-session `128 KiB` caching (`60s` dynamic stale policy), plain-text XSS/Markdown neutralization, and loopback launcher (`hardwaregpt --ui` / `hardwaregpt-ui`).
+- **Phase 9**: Hybrid deterministic intent routing (`src/hardwaregpt/ai/router.py`), offline-capable fast hardware answers (`43.51 s -> 20.91 ms` median latency on controlled 8-case comparison, `93.75%` fewer LLM calls), readable `StructuredAnswerPresentation` (`ai/presentation.py`, newline-preserving UI sanitization, `SpecCardItem` cards, human-friendly scope labels), microchip SVG branding, ChatGPT-style welcome-to-conversation transition, and 108-case + live evaluation (`docs/evaluation_phase9.md`, `docs/benchmarks_phase9.md`).
 
 ## Quick Start (WSL2 Ubuntu)
 
@@ -31,14 +32,15 @@ HardwareGPT is a modular, security-first Python assistant for inspecting Linux h
 .venv/bin/hardwaregpt --llm-test
 .venv/bin/hardwaregpt --llm-benchmark
 
-# Phase 6 single-turn stateless AI Q&A (requires local Ollama + qwen2.5:3b)
+# Phase 6-9 single-turn Q&A (legacy AI pipeline vs Phase 9 hybrid fast-path)
 .venv/bin/hardwaregpt --ask "What processor do I have?"
-.venv/bin/hardwaregpt --ask "Can I upgrade my RAM to 32 GB?" --json
+.venv/bin/hardwaregpt --ask "What processor do I have?" --hybrid
+.venv/bin/hardwaregpt --ask "Can I upgrade my RAM to 32 GB?" --hybrid --json
 
-# Phase 7 interactive session-only multi-turn chat (requires local Ollama + qwen2.5:3b)
-.venv/bin/hardwaregpt --chat
+# Phase 7-9 interactive session-only multi-turn chat
+.venv/bin/hardwaregpt --chat --hybrid
 
-# Phase 8 local browser web interface (requires optional hardwaregpt[ui] -> streamlit==1.68.0)
+# Phase 8-9 local browser web interface (requires optional hardwaregpt[ui] -> streamlit==1.68.0; hybrid mode enabled)
 .venv/bin/hardwaregpt --ui
 # or directly:
 .venv/bin/hardwaregpt-ui
@@ -46,11 +48,11 @@ HardwareGPT is a modular, security-first Python assistant for inspecting Linux h
 # Run default automated test suite (mocked HTTP & AppTest; Ollama not required)
 .venv/bin/pytest
 
-# Run opt-in live Ollama tests (requires local Ollama server + qwen2.5:3b)
-HARDWAREGPT_LIVE_OLLAMA=1 .venv/bin/pytest tests/test_ollama_live.py tests/test_ai_evaluation_live.py tests/test_conversation_evaluation_live.py tests/test_ui_live.py
+# Run opt-in live Ollama & Phase 9 benchmark/evaluation tests (requires local Ollama + qwen2.5:3b)
+HARDWAREGPT_LIVE_OLLAMA=1 .venv/bin/pytest tests/test_ollama_live.py tests/test_ai_evaluation_live.py tests/test_conversation_evaluation_live.py tests/test_ui_live.py tests/test_phase9d_evaluation_live.py
 ```
 
-Note: `--ui`, `--chat`, `--ask`, `--list-tools`, and `--llm-*` commands cannot be combined with `--view` or `--section` (other than defaults).
+Note: `--ui`, `--chat`, `--ask`, `--list-tools`, and `--llm-*` commands cannot be combined with `--view` or `--section` (other than defaults); `--hybrid` applies only to `--ask` and `--chat`.
 
 ## Documentation
 
@@ -67,6 +69,9 @@ Note: `--ui`, `--chat`, `--ask`, `--list-tools`, and `--llm-*` commands cannot b
 - [Conversation Memory Architecture](docs/conversation_memory.md)
 - [Conversation Context Management](docs/context_management.md)
 - [Multi-Turn Conversation Evaluation](docs/conversation_evaluation.md)
+- [Hybrid Routing Architecture](docs/hybrid_routing.md)
+- [Phase 9 Evaluation Report](docs/evaluation_phase9.md)
+- [Phase 9 Benchmark Comparison](docs/benchmarks_phase9.md)
 - [Web UI Architecture](docs/ui_architecture.md)
 - [Web UI User Guide](docs/ui_user_guide.md)
 - [Web UI Verification & Testing](docs/ui_testing.md)

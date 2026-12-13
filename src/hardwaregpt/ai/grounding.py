@@ -158,7 +158,7 @@ def inspect_question_intent(raw_question: str) -> QuestionIntent:
         )
 
     topics: list[HardwareComponentName] = []
-    if re.search(r"(?i)\b(?:cpu|cpus|processor|processors|cores?|threads?|cache|lscpu|architecture|ghz|mhz)\b", lower):
+    if re.search(r"(?i)\b(?:cpu|cpus|processor|processors|central\s+processing\s+unit|chip|chips|cores?|threads?|cache|lscpu|architecture|ghz|mhz)\b", lower):
         topics.append("cpu")
     is_upgrade = bool(re.search(r"(?i)\b(?:upgrade|add\s+ram|expand\s+ram|more\s+ram|compatible|compatibility)\b", lower))
     if re.search(r"(?i)\b(?:ram|memory|swap|available\s+mem\w*|free\s+mem\w*)\b", lower):
@@ -176,7 +176,9 @@ def inspect_question_intent(raw_question: str) -> QuestionIntent:
     if re.search(r"(?i)\b(?:bios|uefi|firmware)\b", lower):
         topics.append("bios")
     if re.search(r"(?i)\b(?:wsl|wsl2|environment|kernel|virtualization|os|distro|host|scope)\b", lower):
-        topics.append("environment")
+        # Do not treat incidental framing like "Which chip powers this Linux environment?" as an environment-tool query
+        if not (topics and re.search(r"(?i)\b(?:this|the)\s+linux\s+environment\b", lower) and not re.search(r"(?i)\b(?:wsl|wsl2|kernel|scope|distro|virtualization)\b", lower)):
+            topics.append("environment")
 
     # Distinguish GPU memory/VRAM queries from system RAM queries
     if re.search(r"(?i)\b(?:gpu|graphics|video|vram|nvidia|cuda)\b.*\b(?:memory|ram|vram)\b|\b(?:vram|video\s+memory|graphics\s+memory)\b", lower):
@@ -187,13 +189,15 @@ def inspect_question_intent(raw_question: str) -> QuestionIntent:
 
     is_general = bool(
         re.search(
-            r"(?i)\b(?:what\s+(?:is|are|does)|why\s+(?:are|is|do|does|can't|cannot)|explain|difference\s+between|mean(?:ing)?)\b",
+            r"(?i)\b(?:what\s+(?:is|are|does)|how\s+(?:does|do|is|are)|why\s+(?:are|is|do|does|can't|cannot)|explain|difference\s+between|mean(?:ing)?)\b",
             lower,
         )
         and not any(
             pronoun in lower
             for pronoun in (
                 "my ",
+                "i have",
+                "/dev/dxg",
                 "this pc",
                 "this laptop",
                 "this machine",
@@ -207,7 +211,7 @@ def inspect_question_intent(raw_question: str) -> QuestionIntent:
     )
     if is_general and is_educational_only:
         topics = []
-    elif is_general and not any(k in lower for k in ("my ", "do i ", "have i ", "this ")):
+    elif is_general and not any(k in lower for k in ("my ", "do i ", "have i ", "i have", "/dev/dxg", "this ")):
         # Purely definitional hardware questions (e.g., "What is DDR5 memory?", "What is a dedicated GPU?")
         topics = []
 

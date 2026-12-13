@@ -51,10 +51,11 @@ Conversation Memory & Multi-Turn Layer (conversation/) [Phase 7 — Ephemeral Se
   - context.py & manager.py: <= 256-token compact Round-1 hint & atomic session state updates
         │
         ▼
-Local Browser Presentation Layer (ui/) [Phase 8 — Optional `hardwaregpt[ui]`, Loopback 127.0.0.1:8501]
-  - launcher.py: strict 127.0.0.1:8501, CORS+XSRF, telemetry=false, strips STREAMLIT_* overrides
-  - services.py & session_state.py: HardwareGPTService adapter + per-session <= 128 KiB cache + replay guard
-  - theme.py, chat.py, dashboard.py, diagnostics.py: plain-text XSS sanitization, 10 pages, no auto-execution
+Local Browser Presentation Layer (ui/) [Phase 8–9 — Optional `hardwaregpt[ui]`, Loopback 127.0.0.1:8501]
+  - launcher.py: strict 127.0.0.1:8501, CORS+XSRF, telemetry=false, dark theme flags, strips STREAMLIT_* overrides
+  - assets.py: bundled static microchip SVG logo & data-URI favicon (0 external requests)
+  - services.py & session_state.py: HardwareGPTService adapter (hybrid routing + structured presentation enabled), per-session <= 128 KiB cache, two-step pending submission guard
+  - theme.py, chat.py, dashboard.py, diagnostics.py: newline-preserving XSS sanitization, welcome->chat immediate transition, SpecCardItem rendering, 10 pages, honest footer
 ```
 
 ## Least-Privilege Policy & Platform Resource Limits

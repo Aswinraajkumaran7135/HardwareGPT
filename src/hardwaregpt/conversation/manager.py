@@ -227,6 +227,7 @@ class ConversationManager:
                     state_committed=False,
                     total_wall_ms=_wall_ms(),
                     resolution_latency_ms=resolved.resolution_latency_ms,
+                    execution_route="clarification",
                 )
 
             # 4. Live hardware / general-tech turn routed cleanly through Phase 6 orchestrator

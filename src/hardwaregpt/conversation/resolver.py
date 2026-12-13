@@ -173,7 +173,9 @@ def resolve_follow_up(
         re.search(rf"\b{re.escape(noun)}\b", lower)
         for noun in (
             "cpu",
+            "cpus",
             "processor",
+            "processors",
             "ram",
             "swap",
             "dimm",
@@ -184,12 +186,17 @@ def resolve_follow_up(
             "slots",
             "storage",
             "disk",
+            "disks",
+            "drives",
+            "drive",
             "ssd",
+            "ssds",
             "nvme",
             "hdd",
             "filesystem",
             "mount",
             "gpu",
+            "gpus",
             "graphics",
             "video",
             "vram",
@@ -250,6 +257,14 @@ def resolve_follow_up(
                 resolution_kind="pronoun_followup",
                 resolved_topic=active_comp,
                 target_components=(active_comp,),
+                is_upgrade_question=is_upgrade,
+                resolution_latency_ms=_elapsed_ms(),
+            )
+        if active_topic is None and re.search(r"(?i)\b(?:it|its|it's|those|them)\b", lower):
+            return ResolvedFollowUp(
+                sanitized_question=sanitized,
+                resolution_kind="ambiguous",
+                resolved_topic="ambiguous",
                 is_upgrade_question=is_upgrade,
                 resolution_latency_ms=_elapsed_ms(),
             )
@@ -326,6 +341,14 @@ def resolve_follow_up(
                 resolution_kind="pronoun_followup",
                 resolved_topic=active_comp,
                 target_components=(active_comp,),
+                is_upgrade_question=is_upgrade,
+                resolution_latency_ms=_elapsed_ms(),
+            )
+        if active_topic is None and re.search(r"(?i)\b(?:it|its|it's|those|them)\b", lower):
+            return ResolvedFollowUp(
+                sanitized_question=sanitized,
+                resolution_kind="ambiguous",
+                resolved_topic="ambiguous",
                 is_upgrade_question=is_upgrade,
                 resolution_latency_ms=_elapsed_ms(),
             )

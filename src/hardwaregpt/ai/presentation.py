@@ -261,13 +261,14 @@ def build_structured_presentation(
             cards.append(SpecCardItem(label="Memory slots", value=slots_str, scope_label=scope_hr, fact_id=_fact_present(by_id, "memory_hardware.slots_total")))
             cards.append(SpecCardItem(label="Maximum capacity", value=max_str, scope_label=scope_hr, fact_id=_fact_present(by_id, "memory_hardware.max_capacity_gib")))
         else:
-            intro_parts.append("Physical RAM upgrade and slot compatibility cannot be verified from this environment.")
+            intro_parts.append("Physical RAM upgrade and slot compatibility are unavailable in this environment.")
+            reason_clean = _clean_line(
+                mh.unavailable_reason
+                or "SMBIOS firmware memory tables are not accessible without elevated privileges.",
+                260,
+            )
             direct_parts.append(
-                _clean_line(
-                    mh.unavailable_reason
-                    or "Physical DIMM slot count, DDR generation, and maximum motherboard RAM capacity are unavailable without privileged firmware table access.",
-                    300,
-                )
+                f"Information unavailable: {reason_clean} Supported DDR type, open slots, and maximum RAM capacity cannot be confirmed."
             )
             cards.append(SpecCardItem(label="Physical DIMM slots", value="Information unavailable", status_label="Unavailable", scope_label=scope_hr, fact_id=_fact_present(by_id, "memory_hardware.availability")))
             cards.append(SpecCardItem(label="Upgrade compatibility", value="Cannot verify", status_label="Unavailable", scope_label=scope_hr))
