@@ -6,6 +6,7 @@ from datetime import timezone
 from typing import Any
 
 from hardwaregpt.security.privilege import PrivilegePolicy
+from hardwaregpt.ui.assets import HARDWAREGPT_LOGO_SVG
 from hardwaregpt.ui.components import render_kv_cards, render_page_header
 from hardwaregpt.ui.config import UIConfig
 from hardwaregpt.ui.services import HardwareGPTService
@@ -103,18 +104,16 @@ def render_about_page(
     render_page_header(
         st_module,
         title="About HardwareGPT",
-        subtitle="AI-Powered Linux Hardware Assistant built cleanly across Phases 1–8 without sacrificing determinism or security.",
+        subtitle="AI-Powered Linux Hardware Assistant built across Phases 1–9 for speed, accuracy, and privacy.",
     )
+    st_module.markdown(HARDWAREGPT_LOGO_SVG, unsafe_allow_html=True)
 
     st_module.subheader("Architecture Highlights")
     st_module.markdown(
         """
-- **Phase 1–2 (Core Inspection):** Fixed allow-listed Linux utilities (`lscpu`, `lsblk`, `df`, `lspci`, `lshw`, `nvidia-smi`, optional `/usr/sbin/dmidecode`) + `ApprovedPathReader` sysfs reads without `sudo` or `shell=True`.
-- **Phase 3 (Security Boundary):** Immutable `TOOL_REGISTRY`, schema-enforcing `ToolDispatcher`, stream-bounded subprocess execution, and zero raw telemetry persistence.
-- **Phase 4 (Normalization & Evidence):** Deterministic binary/decimal unit conversion, UTC observation timestamps, `EvidenceFact` provenance chains, `CapabilitySummary`, and 64 KiB AI-ready envelopes.
-- **Phase 5–6 (Local LLM & Grounded Orchestration):** Local Ollama `http://127.0.0.1:11434` (`qwen2.5:3b`, Q4_K_M, CPU inference, `num_ctx=4096`), native tool selection + deterministic Python answer rendering from verified evidence.
-- **Phase 7 (Conversation Memory):** Bounded session-only `ConversationManager` with deterministic follow-up resolution, clarification handling, and strict turn/byte limits.
-- **Phase 8 (Local Web UI):** Thin Streamlit presentation layer (`127.0.0.1:8501`), per-browser-session caching (`128 KiB` cap), plain-text XSS/Markdown neutralization, and manual inspection triggers.
+- **Phase 1–4 (Secure Inspection & Evidence):** Fixed allow-listed Linux tools, `ApprovedPathReader`, immutable `TOOL_REGISTRY`, deterministic normalization, `EvidenceFact` provenance DAG, and 64 KiB AI envelopes.
+- **Phase 5–7 (Local LLM & Ephemeral Memory):** Local Ollama `http://127.0.0.1:11434` (`qwen2.5:3b`, Q4_K_M, CPU, `num_ctx=4096`), bounded tool-call orchestration, grounded Python rendering, and session-only follow-up tracking.
+- **Phase 8–9 (Hybrid Router, Readable Answers & Local Web UI):** Confidence-aware deterministic fast-path (`< 1s` simple queries, offline-ready), structured specification cards & human-friendly labels, ChatGPT-style welcome/conversation UX, and strict `127.0.0.1:8501` serving.
 """
     )
 

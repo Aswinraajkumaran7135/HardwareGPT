@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import re
 from html.parser import HTMLParser
 
@@ -10,6 +11,14 @@ from hardwaregpt.normalization.normalizer import sanitize_hardware_string, sanit
 # Minimal static CSS (zero external fonts, CDNs, JS, or interpolated untrusted content).
 STATIC_UI_CSS: str = """
 <style>
+.block-container {
+    padding-top: 1.35rem !important;
+    padding-bottom: 2rem !important;
+    max-width: 1120px;
+}
+.stAppDeployButton, [data-testid="stAppDeployButton"] {
+    display: none !important;
+}
 .hwgpt-badge {
     display: inline-block;
     padding: 0.15rem 0.55rem;
@@ -23,8 +32,57 @@ STATIC_UI_CSS: str = """
 .hwgpt-badge-warn { border-color: #D97706; color: #F59E0B; }
 .hwgpt-badge-err { border-color: #DC2626; color: #EF4444; }
 .hwgpt-badge-muted { border-color: #64748B; color: #94A3B8; }
+.hwgpt-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 1.0rem 0.5rem 0.5rem 0.5rem;
+}
+.hwgpt-hero-title {
+    margin-top: 0.5rem;
+    font-size: 1.65rem;
+    font-weight: 700;
+}
+.hwgpt-hero-sub {
+    opacity: 0.84;
+    max-width: 620px;
+    font-size: 0.95rem;
+    margin-top: 0.25rem;
+}
+.hwgpt-user-label {
+    text-align: right;
+    font-size: 0.78rem;
+    opacity: 0.72;
+    margin-bottom: 0.15rem;
+}
+.hwgpt-footer {
+    margin-top: 1.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid rgba(148, 163, 184, 0.22);
+    font-size: 0.80rem;
+    opacity: 0.84;
+}
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(1) p::before { content: "💬  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(2) p::before { content: "🖥️  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(3) p::before { content: "⚙️  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(4) p::before { content: "🧠  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(5) p::before { content: "💾  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(6) p::before { content: "🎮  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(7) p::before { content: "🔌  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(8) p::before { content: "🛡️  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(9) p::before { content: "🔒  "; }
+[data-testid="stSidebar"] [role="radiogroup"] label:nth-of-type(10) p::before { content: "ℹ️  "; }
 </style>
 """
+
+
+def get_package_version() -> str:
+    """Return actual installed HardwareGPT version from package metadata."""
+    try:
+        return importlib.metadata.version("hardwaregpt")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.1.0"
 
 _MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]*)\)")
@@ -125,6 +183,10 @@ STATUS_LABELS: dict[str, tuple[str, str]] = {
     "error": ("Error", "[ERROR]"),
     "refused": ("Refused", "[REFUSED]"),
     "clarification_required": ("Clarification Required", "[CLARIFY]"),
+    "online": ("Online", "[ONLINE]"),
+    "offline": ("Offline", "[OFFLINE]"),
+    "model_unavailable": ("Model Unavailable", "[MODEL UNAVAILABLE]"),
+    "unverified": ("Unverified", "[UNVERIFIED]"),
 }
 
 

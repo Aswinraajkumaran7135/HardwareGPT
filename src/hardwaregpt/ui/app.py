@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from hardwaregpt.ui.assets import HARDWAREGPT_FAVICON_DATA_URI
 from hardwaregpt.ui.chat import render_ai_assistant_page
+from hardwaregpt.ui.components import render_app_footer
 from hardwaregpt.ui.config import UIConfig
 from hardwaregpt.ui.dashboard import (
     render_bios_page,
@@ -128,6 +130,8 @@ def run_app_with_service(
             config=ui_cfg,
         )
 
+    render_app_footer(st_module, service=service, config=ui_cfg)
+
 
 def _get_shared_service() -> HardwareGPTService:
     """Return process-wide stateless backend coordinator (no user observations cached here)."""
@@ -146,6 +150,7 @@ def main() -> None:
 
     st.set_page_config(
         page_title="HardwareGPT — Linux Hardware Assistant",
+        page_icon=HARDWAREGPT_FAVICON_DATA_URI,
         layout="wide",
         initial_sidebar_state="expanded",
     )

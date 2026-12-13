@@ -78,6 +78,8 @@ class OllamaHealthSnapshot(BaseModel):
     error: str | None = None
     checked_at_utc: datetime
     checked_mono: float
+    verified: bool = True
+    model_available: bool | None = None
 
 
 class DashboardObservationBundle(BaseModel):
@@ -205,6 +207,21 @@ class HardwareGPTService:
     def ensure_unprivileged(self) -> None:
         self._policy.ensure_unprivileged_process()
 
+    def peek_ollama_status(self) -> OllamaHealthSnapshot:
+        """Return latest cached Ollama health snapshot or explicit UNVERIFIED without network call."""
+        with self._health_lock:
+            if self._cached_health is not None:
+                return self._cached_health
+        return OllamaHealthSnapshot(
+            healthy=False,
+            endpoint=self._llm_cfg.endpoint,
+            model=self._llm_cfg.model,
+            verified=False,
+            model_available=None,
+            checked_at_utc=datetime.now(timezone.utc),
+            checked_mono=time.monotonic(),
+        )
+
     def get_ollama_status(self, *, force: bool = False) -> OllamaHealthSnapshot:
         now_mono = time.monotonic()
         with self._health_lock:
@@ -219,6 +236,21 @@ class HardwareGPTService:
             healthy, version, err = self._client.check_health()
         except Exception as exc:
             healthy, version, err = False, None, str(exc) or "Ollama health check failed."
+
+        model_available: bool | None = None
+        if healthy:
+            try:
+                models = self._client.list_models()
+                target_tag = self._llm_cfg.model.lower()
+                model_available = any(
+                    m.name.lower() == target_tag or m.name.lower().startswith(f"{target_tag}:")
+                    for m in models
+                )
+                if not model_available and err is None:
+                    err = f"Configured model '{self._llm_cfg.model}' is not installed in Ollama."
+            except Exception:
+                model_available = None
+
         snap = OllamaHealthSnapshot(
             healthy=healthy,
             endpoint=self._llm_cfg.endpoint,
@@ -227,6 +259,8 @@ class HardwareGPTService:
             error=sanitize_ui_text(err, max_len=200) if err else None,
             checked_at_utc=datetime.now(timezone.utc),
             checked_mono=time.monotonic(),
+            verified=True,
+            model_available=model_available,
         )
         with self._health_lock:
             self._cached_health = snap

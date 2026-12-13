@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import os
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -16,7 +17,12 @@ from hardwaregpt.ui.session_state import (
     get_dashboard_snapshot_for_section,
     store_dashboard_snapshot,
 )
-from hardwaregpt.ui.theme import format_status_indicator, render_safe_plain_block, sanitize_ui_text
+from hardwaregpt.ui.theme import (
+    format_status_indicator,
+    get_package_version,
+    render_safe_plain_block,
+    sanitize_ui_text,
+)
 
 
 def render_page_header(
@@ -190,3 +196,39 @@ def render_evidence_and_capabilities_panel(
         else:
             rows = build_evidence_table_rows(filtered_facts)
             st_module.dataframe(rows, width="stretch", hide_index=True)
+
+
+def render_app_footer(
+    st_module: Any,
+    *,
+    service: HardwareGPTService,
+    config: UIConfig,
+) -> None:
+    """Render honest status footer derived strictly from actual runtime configuration & metadata."""
+    from hardwaregpt.ui.services import OllamaHealthSnapshot
+
+    version = get_package_version()
+    health = service.peek_ollama_status() if hasattr(service, "peek_ollama_status") else None
+    if not isinstance(health, OllamaHealthSnapshot):
+        health = service.get_ollama_status(force=False)
+    if not getattr(health, "verified", True):
+        ai_label = "Local AI: Unverified"
+    elif health.healthy and getattr(health, "model_available", True) is False:
+        ai_label = f"Local AI: Ollama online, {health.model} unavailable"
+    elif health.healthy:
+        ai_label = f"Local AI: Online ({health.model})"
+    else:
+        ai_label = "Local AI: Offline (deterministic hardware inspection available)"
+
+    no_cloud_env = os.environ.get("OLLAMA_NO_CLOUD") == "1"
+    cloud_label = (
+        "No-cloud verified (OLLAMA_NO_CLOUD=1, local loopback client)"
+        if no_cloud_env
+        else "Local loopback endpoint only (127.0.0.1; no cloud fallback in client)"
+    )
+
+    st_module.divider()
+    st_module.caption(
+        f"HardwareGPT v{version} • {ai_label} • Read-only hardware inspection (no sudo) • "
+        f"{cloud_label} • Bind: {config.bind_address}:{config.port}"
+    )

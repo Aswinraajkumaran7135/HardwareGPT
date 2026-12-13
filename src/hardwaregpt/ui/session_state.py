@@ -23,6 +23,8 @@ KEY_CURRENT_PAGE = "_hwgpt_ui_page"
 KEY_UI_SUBMISSION_SEQ = "_hwgpt_ui_sub_seq"
 KEY_IN_FLIGHT = "_hwgpt_ui_in_flight"
 KEY_LAST_STATUS_NOTE = "_hwgpt_ui_status_note"
+KEY_PENDING_PROMPT = "_hwgpt_ui_pending_prompt"
+KEY_PENDING_TOKEN = "_hwgpt_ui_pending_token"
 
 
 class UIDisplayTurn(BaseModel):
@@ -106,6 +108,10 @@ def init_browser_state(state: MutableMapping[str, Any]) -> None:
         state[KEY_UI_SUBMISSION_SEQ] = 0
     if KEY_IN_FLIGHT not in state:
         state[KEY_IN_FLIGHT] = False
+    if KEY_PENDING_PROMPT not in state:
+        state[KEY_PENDING_PROMPT] = None
+    if KEY_PENDING_TOKEN not in state:
+        state[KEY_PENDING_TOKEN] = None
 
 
 def get_or_create_backend_session(
@@ -156,6 +162,9 @@ def reset_browser_conversation(
 
     state[KEY_DISPLAY_TURNS] = []
     state[KEY_IN_FLIGHT] = False
+    state[KEY_PENDING_PROMPT] = None
+    state[KEY_PENDING_TOKEN] = None
+    state[KEY_LAST_STATUS_NOTE] = None
     state[KEY_UI_SUBMISSION_SEQ] = int(state.get(KEY_UI_SUBMISSION_SEQ, 0)) + 1
     return new_handle
 
