@@ -12,6 +12,10 @@ from typing import Any
 from pydantic import ValidationError
 
 from hardwaregpt.ai.config import OrchestrationConfig
+from hardwaregpt.ai.presentation import (
+    build_structured_presentation,
+    render_presentation_as_text,
+)
 from hardwaregpt.ai.grounding import (
     TOOL_TO_COMPONENT,
     QuestionIntent,
@@ -174,6 +178,18 @@ def _enforce_response_utf8_budget(
     raw = envelope.model_dump_json().encode("utf-8")
     if len(raw) <= max_bytes:
         return envelope
+
+    # First compact/drop presentation payload if present so verified facts survive tight budgets.
+    if envelope.presentation is not None:
+        slim_pres = envelope.presentation.model_copy(
+            update={"technical_details": (), "spec_table_rows": (), "follow_up_suggestions": ()}
+        )
+        cand_pres = envelope.model_copy(update={"presentation": slim_pres})
+        if len(cand_pres.model_dump_json().encode("utf-8")) <= max_bytes:
+            return cand_pres
+        envelope = envelope.model_copy(update={"presentation": None})
+        if len(envelope.model_dump_json().encode("utf-8")) <= max_bytes:
+            return envelope
 
     # Keep derived facts only if their parents are also kept.
     facts = list(envelope.verified_facts)
@@ -465,6 +481,23 @@ class HardwareAssistantOrchestrator:
                 is_deterministic_fallback=False,
             )
             all_warns = tuple(dict.fromkeys([*det_warnings, *ground_warns]))
+            pres = None
+            ver: Any = "1.0.0"
+            if self._config.enable_structured_presentation:
+                pres = build_structured_presentation(
+                    status=status,
+                    intent=det_intent,
+                    report=report,
+                    citations=cites,
+                    evidence=verified_ev,
+                    limitations=limits,
+                    warnings=all_warns,
+                    fallback_body_text=ans_text,
+                    focus_attribute=route_decision.focus_attribute,
+                    target_components=route_decision.target_components,
+                )
+                ans_text = render_presentation_as_text(pres)
+                ver = "1.1.0"
             self._audit.record(
                 tool_id="ai_ask_orchestration",
                 status="succeeded" if status in ("answered", "partial") else "unavailable",
@@ -472,6 +505,7 @@ class HardwareAssistantOrchestrator:
             )
             return _enforce_response_utf8_budget(
                 AskResponseEnvelope(
+                    schema_version=ver,
                     answer_status=status,
                     question_sanitized=intent.sanitized_question,
                     answer_text=ans_text,
@@ -486,6 +520,7 @@ class HardwareAssistantOrchestrator:
                     ),
                     generated_at_utc=datetime.now(timezone.utc),
                     is_deterministic_fallback=False,
+                    presentation=pres,
                 ),
                 max_bytes=self._config.max_response_bytes,
             )
@@ -599,6 +634,29 @@ class HardwareAssistantOrchestrator:
                     evidence=empty_ev,
                     capabilities=empty_caps,
                 )
+                pres_gen = None
+                ver_gen: Any = "1.0.0"
+                if self._config.enable_structured_presentation:
+                    pres_gen = build_structured_presentation(
+                        status=status,
+                        intent=QuestionIntent(
+                            sanitized_question=intent.sanitized_question,
+                            is_refusal=False,
+                            refusal_reason=None,
+                            topics=(),
+                            is_upgrade_question=False,
+                            is_general_tech_candidate=True,
+                            is_ambiguous_candidate=False,
+                        ),
+                        report=empty_report,
+                        citations=cites,
+                        evidence=empty_ev,
+                        limitations=limits,
+                        warnings=ground_warns,
+                        fallback_body_text=ans_text,
+                        explanation_text_override=gen_plan.general_explanation,
+                    )
+                    ver_gen = "1.1.0"
                 self._audit.record(
                     tool_id="ai_ask_orchestration",
                     status="succeeded",
@@ -606,6 +664,7 @@ class HardwareAssistantOrchestrator:
                 )
                 return _enforce_response_utf8_budget(
                     AskResponseEnvelope(
+                        schema_version=ver_gen,
                         answer_status=status,
                         question_sanitized=intent.sanitized_question,
                         answer_text=ans_text,
@@ -620,6 +679,7 @@ class HardwareAssistantOrchestrator:
                             execution_route="llm_general", routing_ms=routing_ms, inspection_ms=0.0,
                         ),
                         generated_at_utc=datetime.now(timezone.utc),
+                        presentation=pres_gen,
                     ),
                     max_bytes=self._config.max_response_bytes,
                 )
@@ -1015,6 +1075,23 @@ class HardwareAssistantOrchestrator:
             )
 
             all_warnings = tuple(dict.fromkeys([*extra_warnings, *ground_warns]))
+            pres_llm = None
+            ver_llm: Any = "1.0.0"
+            if self._config.enable_structured_presentation:
+                pres_llm = build_structured_presentation(
+                    status=status,
+                    intent=intent,
+                    report=report,
+                    citations=cites,
+                    evidence=verified_evidence,
+                    limitations=limits,
+                    warnings=all_warnings,
+                    fallback_body_text=ans_text,
+                    focus_attribute=route_decision.focus_attribute if route_decision else None,
+                    target_components=route_decision.target_components if route_decision else intent.topics,
+                )
+                ans_text = render_presentation_as_text(pres_llm)
+                ver_llm = "1.1.0"
             self._audit.record(
                 tool_id="ai_ask_orchestration",
                 status="succeeded" if status in ("answered", "partial") else "unavailable",
@@ -1022,6 +1099,7 @@ class HardwareAssistantOrchestrator:
             )
             return _enforce_response_utf8_budget(
                 AskResponseEnvelope(
+                    schema_version=ver_llm,
                     answer_status=status,
                     question_sanitized=intent.sanitized_question,
                     answer_text=ans_text,
@@ -1037,6 +1115,7 @@ class HardwareAssistantOrchestrator:
                     ),
                     generated_at_utc=datetime.now(timezone.utc),
                     is_deterministic_fallback=used_fallback,
+                    presentation=pres_llm,
                 ),
                 max_bytes=self._config.max_response_bytes,
             )

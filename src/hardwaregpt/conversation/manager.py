@@ -362,6 +362,7 @@ class ConversationManager:
                 state_update_latency_ms=state_update_ms,
                 conversation_context_tokens=ctx_tokens,
                 execution_route=ask_env.orchestration_metrics.execution_route,
+                presentation=ask_env.presentation,
             )
         finally:
             self._store.end_turn_reservation(sess)

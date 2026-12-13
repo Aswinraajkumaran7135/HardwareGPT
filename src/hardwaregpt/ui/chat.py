@@ -64,7 +64,7 @@ def _turn_from_response(
     return UIDisplayTurn(
         turn_id=f"turn-{uuid.uuid4().hex[:10]}",
         user_text=sanitize_display_user_message(user_text),
-        answer_text=sanitize_ui_text(response.answer_text, max_len=4096),
+        answer_text=sanitize_ui_text(response.answer_text, max_len=4096, preserve_newlines=True),
         answer_status=sanitize_ui_text(response.answer_status, max_len=64),
         resolved_topic=sanitize_ui_text(response.resolved_topic, max_len=64),
         verified_facts=sanitized_facts,
@@ -77,6 +77,8 @@ def _turn_from_response(
         is_fallback=used_fallback,
         wall_ms=float(response.total_wall_ms),
         created_at_utc=datetime.now(timezone.utc),
+        execution_route=response.execution_route,
+        presentation=response.presentation,
     )
 
 

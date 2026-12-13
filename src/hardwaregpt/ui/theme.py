@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from html.parser import HTMLParser
 
-from hardwaregpt.normalization.normalizer import sanitize_hardware_string
+from hardwaregpt.normalization.normalizer import sanitize_hardware_string, sanitize_multiline_hardware_string
 
 # Minimal static CSS (zero external fonts, CDNs, JS, or interpolated untrusted content).
 STATIC_UI_CSS: str = """
@@ -61,15 +61,9 @@ class _HTMLStripper(HTMLParser):
         return "".join(self._chunks)
 
 
-def sanitize_ui_text(raw: object, *, max_len: int = 4096) -> str:
-    """Neutralize HTML, SVG, scripts, autolinks, and remote Markdown images before rendering."""
-    if raw is None:
-        return ""
-    text = sanitize_hardware_string(str(raw), max_len=max_len) or ""
-    if not text:
-        return ""
-
-    # 1. Strip autolinks BEFORE HTML parsing so <https://...> isn't eaten as an unknown tag silently.
+def _sanitize_single_line(raw_line: str, *, max_len: int) -> str:
+    text = raw_line
+    # 1. Strip autolinks BEFORE HTML parsing so <https://...> isn't eaten silently.
     text = _AUTOLINK_RE.sub("[external-link-removed]", text)
     # 2. Neutralize Markdown images ![alt](url) -> plain text marker (prevents external image GETs).
     text = _MD_IMAGE_RE.sub(lambda m: f"[image-removed: {m.group(1) or 'untrusted'}]", text)
@@ -82,17 +76,40 @@ def sanitize_ui_text(raw: object, *, max_len: int = 4096) -> str:
         stripper.close()
         text = stripper.get_text()
     except Exception:
-        # Fallback: remove angle brackets completely if malformed HTML cannot be parsed
         text = text.replace("<", "[").replace(">", "]")
     # 5. Strip remaining dangerous URI schemes
     text = _RAW_URL_RE.sub("[blocked-uri]", text)
     return text[:max_len]
 
 
+def sanitize_ui_text(
+    raw: object,
+    *,
+    max_len: int = 4096,
+    preserve_newlines: bool = False,
+) -> str:
+    """Neutralize HTML, SVG, scripts, autolinks, and remote Markdown images before rendering."""
+    if raw is None:
+        return ""
+    if preserve_newlines:
+        text = sanitize_multiline_hardware_string(str(raw), max_len=max_len) or ""
+        if not text:
+            return ""
+        cleaned_lines = [
+            _sanitize_single_line(line, max_len=max_len) if line else ""
+            for line in text.split("\n")
+        ]
+        return "\n".join(cleaned_lines)[:max_len]
+
+    text = sanitize_hardware_string(str(raw), max_len=max_len) or ""
+    if not text:
+        return ""
+    return _sanitize_single_line(text, max_len=max_len)
+
+
 def render_safe_plain_block(st_module: object, text: object, *, max_len: int = 4096) -> None:
-    """Render untrusted text strictly as plain non-HTML literal text inside Streamlit."""
-    safe = sanitize_ui_text(text, max_len=max_len)
-    # st.text renders monospace literal text with zero HTML or Markdown interpretation.
+    """Render untrusted multiline text strictly as plain literal text inside Streamlit."""
+    safe = sanitize_ui_text(text, max_len=max_len, preserve_newlines=True)
     st_module.text(safe or "")  # type: ignore[attr-defined]
 
 

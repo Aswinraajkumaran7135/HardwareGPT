@@ -159,7 +159,10 @@ class HardwareGPTService:
     ) -> None:
         self._ui_cfg = ui_config or UIConfig()
         self._llm_cfg = llm_config or LLMConfig()
-        self._orch_cfg = orch_config or OrchestrationConfig(enable_hybrid_routing=True)
+        self._orch_cfg = orch_config or OrchestrationConfig(
+            enable_hybrid_routing=True,
+            enable_structured_presentation=True,
+        )
         self._conv_cfg = conv_config or ConversationConfig()
         self._policy = PrivilegePolicy()
         self._dispatcher = dispatcher or ToolDispatcher(privilege_policy=self._policy)

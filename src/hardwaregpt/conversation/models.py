@@ -7,7 +7,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from hardwaregpt.ai.models import AskResponseEnvelope, ExecutionRoute, VerifiedFactCitation
+from hardwaregpt.ai.models import (
+    AskResponseEnvelope,
+    ExecutionRoute,
+    StructuredAnswerPresentation,
+    VerifiedFactCitation,
+)
 from hardwaregpt.models import HardwareScope
 from hardwaregpt.normalization.evidence import (
     EvidenceAvailabilityStatus,
@@ -197,6 +202,7 @@ class ChatTurnResponse(BaseModel):
     state_update_latency_ms: float = Field(default=0.0, ge=0.0)
     conversation_context_tokens: int = Field(default=0, ge=0)
     execution_route: ExecutionRoute = "llm_complex"
+    presentation: StructuredAnswerPresentation | None = None
 
     @field_validator("historical_timestamp_utc")
     @classmethod

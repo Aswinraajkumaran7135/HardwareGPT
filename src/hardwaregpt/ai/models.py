@@ -115,12 +115,46 @@ class OrchestrationMetrics(BaseModel):
     inspection_ms: float = Field(default=0.0, ge=0.0)
 
 
+class SpecCardItem(BaseModel):
+    """Single verified specification card displayed above technical details."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label: str = Field(max_length=80)
+    value: str = Field(max_length=160)
+    unit: str | None = Field(default=None, max_length=32)
+    status_label: str = Field(default="Verified", max_length=48)
+    scope_label: str = Field(default="", max_length=96)
+    fact_id: str | None = Field(default=None, max_length=128)
+
+
+class StructuredAnswerPresentation(BaseModel):
+    """Schema-versioned, bounded presentation model rendered from verified facts."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    presentation_version: Literal["1.0.0"] = "1.0.0"
+    intro: str = Field(max_length=400)
+    direct_answer: str = Field(max_length=1200)
+    spec_cards: tuple[SpecCardItem, ...] = Field(default=(), max_length=8)
+    spec_table_rows: tuple[dict[str, str], ...] = Field(default=(), max_length=16)
+    bullets: tuple[str, ...] = Field(default=(), max_length=12)
+    explanation_title: str | None = Field(default=None, max_length=96)
+    explanation_text: str | None = Field(default=None, max_length=800)
+    explanation_source: Literal["deterministic", "llm_general", "none"] = "none"
+    technical_details: tuple[str, ...] = Field(default=(), max_length=12)
+    limitations: tuple[str, ...] = Field(default=(), max_length=8)
+    warnings: tuple[str, ...] = Field(default=(), max_length=8)
+    follow_up_suggestions: tuple[str, ...] = Field(default=(), max_length=4)
+    referenced_fact_ids: tuple[str, ...] = Field(default=(), max_length=32)
+
+
 class AskResponseEnvelope(BaseModel):
     """Versioned, UTF-8 size-bounded structured output for `hardwaregpt --ask`."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    schema_version: Literal["1.0.0"] = AI_ANSWER_SCHEMA_VERSION
+    schema_version: Literal["1.0.0", "1.1.0"] = AI_ANSWER_SCHEMA_VERSION
     answer_status: AskAnswerStatus
     question_sanitized: str
     answer_text: str
@@ -133,6 +167,7 @@ class AskResponseEnvelope(BaseModel):
     sanitized_error: ToolErrorDetail | None = None
     generated_at_utc: datetime
     is_deterministic_fallback: bool = False
+    presentation: StructuredAnswerPresentation | None = None
 
     @field_validator("generated_at_utc")
     @classmethod

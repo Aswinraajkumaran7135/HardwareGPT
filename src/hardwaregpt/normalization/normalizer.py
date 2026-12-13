@@ -76,6 +76,47 @@ def sanitize_hardware_string(
     return scrubbed
 
 
+def sanitize_multiline_hardware_string(
+    raw: str | None,
+    *,
+    max_len: int = 4096,
+) -> str | None:
+    """Sanitize multiline prose/answers while preserving paragraph breaks and bullet newlines."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raw = str(raw)
+
+    cleaned = _ANSI_OSC_RE.sub("", raw)
+    cleaned = _ANSI_CSI_RE.sub("", cleaned)
+    cleaned = _ANSI_ESC_RE.sub("", cleaned)
+    cleaned = _BIDI_CONTROLS_RE.sub("", cleaned)
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
+
+    safe_lines: list[str] = []
+    blank_streak = 0
+    for line in cleaned.split("\n"):
+        no_ctrl = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", " ", line)
+        normalized_line = re.sub(r"[ \t]+", " ", no_ctrl).strip()
+        if not normalized_line:
+            blank_streak += 1
+            if blank_streak <= 1 and safe_lines:
+                safe_lines.append("")
+            continue
+        blank_streak = 0
+        scrubbed_line = sanitize_audit_text(normalized_line, max_len=max_len)
+        if scrubbed_line:
+            safe_lines.append(scrubbed_line)
+
+    while safe_lines and not safe_lines[-1]:
+        safe_lines.pop()
+
+    joined = "\n".join(safe_lines)
+    if not joined:
+        return None
+    return joined[:max_len]
+
+
 def _sanitize_notes(notes: Sequence[str]) -> tuple[str, ...]:
     out: list[str] = []
     for item in notes[:MAX_NOTES_PER_COMPONENT]:

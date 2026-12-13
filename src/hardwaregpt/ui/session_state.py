@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hardwaregpt.ai.models import VerifiedFactCitation
+from hardwaregpt.ai.models import ExecutionRoute, StructuredAnswerPresentation, VerifiedFactCitation
 from hardwaregpt.conversation.session import SessionNotFoundError
 from hardwaregpt.ui.config import UIConfig
 from hardwaregpt.ui.services import DashboardObservationBundle, HardwareGPTService
@@ -45,6 +45,8 @@ class UIDisplayTurn(BaseModel):
     is_fallback: bool = False
     wall_ms: float = 0.0
     created_at_utc: datetime
+    execution_route: ExecutionRoute = "llm_complex"
+    presentation: StructuredAnswerPresentation | None = None
 
 
 def _serialized_turns_bytes(turns: list[UIDisplayTurn]) -> int:
