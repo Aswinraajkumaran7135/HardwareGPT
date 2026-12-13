@@ -421,6 +421,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Launch the local HardwareGPT Streamlit web interface on http://127.0.0.1:8501.",
     )
+    parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Enable Phase 9 deterministic hybrid routing for --ask or --chat.",
+    )
     return parser
 
 
@@ -647,7 +652,10 @@ def _run_llm_cli_command(args: argparse.Namespace) -> int:
 def _run_ask_cli_command(args: argparse.Namespace, policy: PrivilegePolicy) -> int:
     try:
         llm_cfg = LLMConfig(model=args.model) if args.model is not None else LLMConfig()
-        orch_cfg = OrchestrationConfig()
+        orch_cfg = OrchestrationConfig(
+            enable_hybrid_routing=bool(getattr(args, "hybrid", False)),
+            enable_structured_presentation=bool(getattr(args, "hybrid", False)),
+        )
     except ValueError as exc:
         print(f"Invalid AI configuration: {exc}", file=sys.stderr)
         return 2
@@ -757,7 +765,10 @@ def _run_chat_loop(manager: ConversationManager, *, model_name: str) -> int:
 def _run_chat_cli_command(args: argparse.Namespace, policy: PrivilegePolicy) -> int:
     try:
         llm_cfg = LLMConfig(model=args.model) if args.model is not None else LLMConfig()
-        orch_cfg = OrchestrationConfig()
+        orch_cfg = OrchestrationConfig(
+            enable_hybrid_routing=bool(getattr(args, "hybrid", False)),
+            enable_structured_presentation=bool(getattr(args, "hybrid", False)),
+        )
         conv_cfg = ConversationConfig()
     except ValueError as exc:
         print(f"Invalid AI configuration: {exc}", file=sys.stderr)
@@ -797,8 +808,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if ui_active and (chat_active or ask_active or llm_count > 0):
         parser.error("--ui cannot be combined with --chat, --ask, or --llm-* commands.")
-    if ui_active and (args.json or args.list_tools or args.view != "standard" or args.section != "all" or args.model is not None):
-        parser.error("--ui cannot be combined with --json, --list-tools, --view, --section, or --model.")
+    if ui_active and (args.json or args.list_tools or args.view != "standard" or args.section != "all" or args.model is not None or args.hybrid):
+        parser.error("--ui cannot be combined with --json, --list-tools, --view, --section, --model, or --hybrid.")
+    if args.hybrid and not (ask_active or chat_active):
+        parser.error("--hybrid can only be used with --ask or --chat.")
 
     if chat_active and (ask_active or llm_count > 0):
         parser.error("--chat cannot be combined with --ask or --llm-* commands.")

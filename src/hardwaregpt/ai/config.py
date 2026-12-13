@@ -47,6 +47,9 @@ class OrchestrationConfig(BaseModel):
     num_predict: int = Field(default=384, ge=64, le=1024)
     keep_alive: str | int = "60s"
     unload_on_error: bool = True
+    enable_hybrid_routing: bool = False
+    enable_structured_presentation: bool = False
+    compact_tool_payloads: bool = True
 
     @field_validator("keep_alive")
     @classmethod

@@ -33,6 +33,16 @@ GroundedAnswerKind = Literal[
     "ambiguous",
 ]
 
+ExecutionRoute = Literal[
+    "deterministic",
+    "clarification",
+    "llm_general",
+    "llm_complex",
+    "refusal",
+    "error",
+    "historical",
+]
+
 
 class ToolExecutionSummary(BaseModel):
     """Sanitized metadata for one approved tool dispatch inside an --ask request."""
@@ -100,6 +110,9 @@ class OrchestrationMetrics(BaseModel):
     eval_tokens_total: int = Field(default=0, ge=0)
     keep_alive_used: str | int = "0s"
     unloaded_after_error: bool = False
+    execution_route: ExecutionRoute = "llm_complex"
+    routing_ms: float = Field(default=0.0, ge=0.0)
+    inspection_ms: float = Field(default=0.0, ge=0.0)
 
 
 class AskResponseEnvelope(BaseModel):

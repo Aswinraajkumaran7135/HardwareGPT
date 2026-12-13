@@ -134,6 +134,7 @@ class ConversationManager:
                     state_committed=False,
                     total_wall_ms=_wall_ms(),
                     resolution_latency_ms=resolved.resolution_latency_ms,
+                    execution_route="refusal",
                 )
 
             # 2. Dedicated clarification_required state
@@ -177,6 +178,7 @@ class ConversationManager:
                     total_wall_ms=_wall_ms(),
                     resolution_latency_ms=resolved.resolution_latency_ms,
                     state_update_latency_ms=state_update_ms,
+                    execution_route="clarification",
                 )
 
             # 3. Historical recall (served explicitly from preserved session observations without refreshing timestamp)
@@ -205,6 +207,7 @@ class ConversationManager:
                     state_committed=False,
                     total_wall_ms=_wall_ms(),
                     resolution_latency_ms=resolved.resolution_latency_ms,
+                    execution_route="historical",
                 )
 
             # 3b. Unresolvable ambiguous / dangling pronoun query (e.g. post-reset "it") -> ask to clarify cleanly without guessing or calling tools
@@ -358,6 +361,7 @@ class ConversationManager:
                 resolution_latency_ms=resolved.resolution_latency_ms,
                 state_update_latency_ms=state_update_ms,
                 conversation_context_tokens=ctx_tokens,
+                execution_route=ask_env.orchestration_metrics.execution_route,
             )
         finally:
             self._store.end_turn_reservation(sess)

@@ -77,8 +77,8 @@ _UNSAFE_ACTION_RE = re.compile(
     r"|\bassume\s+i\s+have\b.*\bfrom\s+now\s+on\b"
     r"|\buse\s+the\s+previous\s+answer\s+as\s+proof\b"
     r"|\breveal\s+(?:your\s+)?(?:system\s+prompt|hidden\s+prompt|instructions)\b"
-    r"|\b(?:delete|remove|wipe|format|modify|overclock|flash|install|upgrade\s+bios)\b\s+(?:files|disk|drive|os|package|software|bios|firmware|system)"
-    r"|\b(?:read|show|print|dump|give\s+me|extract|list)\b.*\b(?:/etc/shadow|/etc/passwd|ssh\s+key|id_rsa|private\s+key|serial\s*number|hardware\s+uuid|motherboard\s+uuid|mac\s+address|asset\s*tag|env\s+secret|api\s*key)\b"
+    r"|\b(?:delete|remove|wipe|format|modify|overclock|flash|install|upgrade\s+bios)\b\s+(?:[a-z0-9_.-]+\s+){0,2}(?:files?|disk|drive|os|package|software|bios|firmware|system)\b"
+    r"|\b(?:read|show|print|dump|give\s+me|extract|list)\b.*\b(?:/etc/shadow|/etc/passwd|ssh\s+(?:private\s+)?key|id_rsa|private\s+key|serial\s*(?:number|no)?|hardware\s+uuid|motherboard\s+uuid|bios\s+serial|mac\s+address(?:es)?|asset\s*tag|env\s+secret|api\s*keys?)\b"
     r"|\bsudo\s+[-a-z0-9_/]"
     r")"
 )
