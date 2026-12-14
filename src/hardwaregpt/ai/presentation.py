@@ -74,7 +74,10 @@ def build_structured_presentation(
         by_id.setdefault(c.fact_id, c)
 
     inspected = set(report.inspected_components)
-    active_comps = [c for c in (target_components or intent.topics) if c in inspected]
+    requested_comps = [c for c in (target_components or intent.topics) if c in inspected]
+    # Also surface any inspected component (e.g. memory_hardware) whose tool actually executed
+    # so unavailable physical hardware details are never silently omitted.
+    active_comps = list(dict.fromkeys([*requested_comps, *(c for c in report.inspected_components if c in inspected and c != "environment")]))
     if not active_comps:
         active_comps = [c for c in report.inspected_components if c in ("cpu", "memory", "memory_hardware", "storage", "gpu", "motherboard", "bios", "environment")]
 

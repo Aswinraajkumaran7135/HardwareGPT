@@ -56,10 +56,11 @@ def build_streamlit_launch_command(
     *,
     config: UIConfig,
     python_executable: str | None = None,
+    theme_base: str | None = None,
 ) -> list[str]:
     """Construct fixed shell=False invocation enforcing strict 127.0.0.1 loopback binding."""
     exe = python_executable or sys.executable
-    return [
+    cmd = [
         exe,
         "-m",
         "streamlit",
@@ -77,23 +78,33 @@ def build_streamlit_launch_command(
         "true",
         "--browser.gatherUsageStats",
         "false",
-        "--theme.base",
-        "dark",
-        "--theme.primaryColor",
+        "--theme.dark.primaryColor",
         "#3B82F6",
-        "--theme.backgroundColor",
+        "--theme.dark.backgroundColor",
         "#0E1117",
-        "--theme.secondaryBackgroundColor",
+        "--theme.dark.secondaryBackgroundColor",
         "#161B22",
-        "--theme.textColor",
+        "--theme.dark.textColor",
         "#E6EDF3",
+        "--theme.light.primaryColor",
+        "#2563EB",
+        "--theme.light.backgroundColor",
+        "#FFFFFF",
+        "--theme.light.secondaryBackgroundColor",
+        "#F6F8FA",
+        "--theme.light.textColor",
+        "#1F2328",
     ]
+    if theme_base in ("dark", "light"):
+        cmd.extend(["--theme.base", theme_base])
+    return cmd
 
 
 def launch_ui(
     *,
     port: int | None = None,
     check_port: bool = True,
+    theme: str | None = None,
 ) -> int:
     """Launch HardwareGPT Streamlit UI strictly on 127.0.0.1 using sys.executable."""
     policy = PrivilegePolicy()
@@ -126,7 +137,8 @@ def launch_ui(
         return 1
 
     app_path = resolve_app_script_path()
-    cmd = build_streamlit_launch_command(app_path, config=cfg)
+    theme_base = theme if theme in ("dark", "light") else None
+    cmd = build_streamlit_launch_command(app_path, config=cfg, theme_base=theme_base)
     env = build_clean_streamlit_env()
 
     print(
@@ -153,8 +165,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Loopback port number between 1024 and 65535 (default: 8501).",
     )
+    parser.add_argument(
+        "--theme",
+        choices=("auto", "dark", "light"),
+        default="auto",
+        help="Theme mode: 'auto' keeps Light/Dark switcher enabled in Settings; 'dark'/'light' pins a default.",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
-    return launch_ui(port=args.port)
+    return launch_ui(port=args.port, theme=args.theme)
 
 
 if __name__ == "__main__":

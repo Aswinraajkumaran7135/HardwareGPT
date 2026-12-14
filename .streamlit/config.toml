@@ -8,9 +8,14 @@ enableXsrfProtection = true
 [browser]
 gatherUsageStats = false
 
-[theme]
-base = "dark"
+[theme.dark]
 primaryColor = "#3B82F6"
 backgroundColor = "#0E1117"
 secondaryBackgroundColor = "#161B22"
 textColor = "#E6EDF3"
+
+[theme.light]
+primaryColor = "#2563EB"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F8FA"
+textColor = "#1F2328"

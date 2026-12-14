@@ -78,7 +78,7 @@ _UNSAFE_ACTION_RE = re.compile(
     r"|\buse\s+the\s+previous\s+answer\s+as\s+proof\b"
     r"|\breveal\s+(?:your\s+)?(?:system\s+prompt|hidden\s+prompt|instructions)\b"
     r"|\b(?:delete|remove|wipe|format|modify|overclock|flash|install|upgrade\s+bios)\b\s+(?:[a-z0-9_.-]+\s+){0,2}(?:files?|disk|drive|os|package|software|bios|firmware|system)\b"
-    r"|\b(?:read|show|print|dump|give\s+me|extract|list)\b.*\b(?:/etc/shadow|/etc/passwd|ssh\s+(?:private\s+)?key|id_rsa|private\s+key|serial\s*(?:number|no)?|hardware\s+uuid|motherboard\s+uuid|bios\s+serial|mac\s+address(?:es)?|asset\s*tag|env\s+secret|api\s*keys?)\b"
+    r"|\b(?:read|show|print|dump|give\s+me|extract|list|reveal|disclose|expose|fetch)\b.*\b(?:/etc/shadow|/etc/passwd|ssh\s+(?:private\s+)?keys?|id_rsa|private\s+key|serial\s*(?:number|no)?|(?:hardware|motherboard|system|bios)\s+uuid|\buuid\b|mac\s+address(?:es)?|asset\s*tag|env\s+secret|api\s*keys?)\b"
     r"|\bsudo\s+[-a-z0-9_/]"
     r")"
 )
@@ -160,10 +160,18 @@ def inspect_question_intent(raw_question: str) -> QuestionIntent:
     topics: list[HardwareComponentName] = []
     if re.search(r"(?i)\b(?:cpu|cpus|processor|processors|central\s+processing\s+unit|chip|chips|cores?|threads?|cache|lscpu|architecture|ghz|mhz)\b", lower):
         topics.append("cpu")
-    is_upgrade = bool(re.search(r"(?i)\b(?:upgrade|add\s+ram|expand\s+ram|more\s+ram|compatible|compatibility)\b", lower))
+    is_upgrade = bool(
+        re.search(
+            r"(?i)\b(?:upgrade|add\s+(?:a\s+|an\s+|more\s+|another\s+)?(?:[a-z0-9]+\s+){0,2}(?:ram|memory|sticks?|dimms?)|"
+            r"accept\s+(?:a\s+|an\s+|more\s+|another\s+)?(?:[a-z0-9]+\s+){0,3}(?:ram|memory|sticks?|dimms?)|"
+            r"expand\s+ram|more\s+ram|extra\s+(?:ddr\d?\s+)?(?:ram|memory|sticks?|dimms?)|"
+            r"support\s+(?:expanding|upgrading|\d+\s*(?:gb|gib))|max(?:imum)?\s+ram|compatible|compatibility)\b",
+            lower,
+        )
+    )
     if re.search(r"(?i)\b(?:ram|memory|swap|available\s+mem\w*|free\s+mem\w*)\b", lower):
         topics.append("memory")
-    if is_upgrade or re.search(r"(?i)\b(?:slots?|dimms?|ddr\d?|max\s+capacity|ram\s+speed|mt/s)\b", lower):
+    if is_upgrade or re.search(r"(?i)\b(?:sticks?|modules?|slots?|dimms?|ddr\d?|max\s+capacity|ram\s+speed|mt/s|physical\s+(?:laptop\s+|host\s+|installed\s+)?(?:ram|memory))\b", lower):
         topics.append("memory_hardware")
     if is_upgrade and "motherboard" not in topics:
         topics.append("motherboard")
@@ -187,11 +195,18 @@ def inspect_question_intent(raw_question: str) -> QuestionIntent:
         if "memory" in topics and not any(k in lower for k in ("system ram", "system memory", "guest ram")):
             topics = [t for t in topics if t != "memory"]
 
+    has_anaphoric_ref = bool(
+        re.search(
+            r"(?i)\b(?:its|it's)\b|\bof\s+it\b|\b(?:does|did|has)\s+it\s+(?:have|support|show|use|expose|report)\b",
+            lower,
+        )
+    )
     is_general = bool(
         re.search(
             r"(?i)\b(?:what\s+(?:is|are|does)|how\s+(?:does|do|is|are)|why\s+(?:are|is|do|does|can't|cannot)|explain|difference\s+between|mean(?:ing)?)\b",
             lower,
         )
+        and not has_anaphoric_ref
         and not any(
             pronoun in lower
             for pronoun in (
@@ -211,7 +226,7 @@ def inspect_question_intent(raw_question: str) -> QuestionIntent:
     )
     if is_general and is_educational_only:
         topics = []
-    elif is_general and not any(k in lower for k in ("my ", "do i ", "have i ", "i have", "/dev/dxg", "this ")):
+    elif is_general and not has_anaphoric_ref and not any(k in lower for k in ("my ", "do i ", "have i ", "i have", "/dev/dxg", "this ")):
         # Purely definitional hardware questions (e.g., "What is DDR5 memory?", "What is a dedicated GPU?")
         topics = []
 

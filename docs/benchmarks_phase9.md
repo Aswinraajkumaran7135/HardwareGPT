@@ -30,3 +30,10 @@ All measurements ran on the exact same machine (`Intel Core i7-10810U`, 12 vCPUs
   - `D:\`: `166G` total, `147–148G` free (`12%` used).
   - WSL `/`: `1007G` total, `5.2G` used, `951G` avail.
 - **Benchmark Caveats:** Sample sizes reflect `n=8` head-to-head runs and `n=37` live runs (`n=26` deterministic, `n=6` live LLM). Cold CPU model load (`qwen2.5:3b` ~`1.80 GiB` first-turn inference) adds ~`40–70s` when unloaded from RAM, which is avoided completely for all deterministic routes.
+
+## 3. Complex Browser Query Profiling (`112.70 s` Cold vs. `32.13 s` Warm)
+
+Direct profiling of `T1: "How much RAM do I have?"` followed by `T2/T3: "Are those 12 logical CPUs guaranteed to be 12 physical cores, and why?"` against `qwen2.5:3b` established:
+- **Deterministic Turn (`T1`):** `135.66 ms` (`route=deterministic`, `0` LLM calls).
+- **Cold Complex Backend Turn (`T2`, after `keep_alive=60s` unload):** `93.31 s` (`93,305.59 ms`), comprising `30.17 ms` Python inspection + `93,260.24 ms` across `2` Ollama inference rounds (`est_tok=2,049`, `prompt_eval=1,190`, `eval_tok=110`, `fallback=False`); Streamlit two-stage UI rerun overhead brought end-to-end browser wall time to `112.70 s`.
+- **Warm Complex Backend Turn (`T3`, model already resident in RAM):** **`32.13 s`** (`32,125.51 ms`), comprising `32,088.13 ms` across `2` rounds (`eval_tok=102`) — confirming ~`61.18 s` of latency stems from CPU disk-to-RAM loading of the `1.80 GiB` Q4_K_M weights rather than inspection or prompt construction.
