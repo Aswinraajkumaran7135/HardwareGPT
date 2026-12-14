@@ -130,7 +130,8 @@ def run_app_with_service(
             config=ui_cfg,
         )
 
-    render_app_footer(st_module, service=service, config=ui_cfg)
+    if selected_page != PAGE_AI_ASSISTANT:
+        render_app_footer(st_module, service=service, config=ui_cfg)
 
 
 def _get_shared_service() -> HardwareGPTService:

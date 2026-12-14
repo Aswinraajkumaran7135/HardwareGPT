@@ -280,8 +280,8 @@ def test_apptest_chat_turn_follow_up_reset_and_offline_behavior() -> None:
     assert svc.chat_calls == ["Tell me about my CPU"]
     assert any("Observed Intel Core i7-10810U" in t.value for t in at.text)
 
-    # Reset button clears conversation turns
-    reset_btn = [b for b in at.button if b.key == "chat_reset_btn"][0]
+    # Sidebar Reset Memory button clears conversation turns (header duplicates removed)
+    reset_btn = [b for b in at.sidebar.button if b.key == "sidebar_reset_btn"][0]
     reset_btn.click().run()
     assert not at.exception
     assert svc.reset_chat_session.called

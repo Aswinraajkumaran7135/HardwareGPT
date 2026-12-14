@@ -11,13 +11,82 @@ from hardwaregpt.normalization.normalizer import sanitize_hardware_string, sanit
 # Minimal static CSS (zero external fonts, CDNs, JS, or interpolated untrusted content).
 STATIC_UI_CSS: str = """
 <style>
+[data-testid="stHeader"] {
+    height: 2.75rem !important;
+    background: transparent !important;
+}
 .block-container {
-    padding-top: 1.35rem !important;
-    padding-bottom: 2rem !important;
+    padding-top: 0.75rem !important;
+    padding-bottom: 0.5rem !important;
+    max-width: 1120px;
+}
+[data-testid="stBottomBlockContainer"] {
+    padding-top: 0.45rem !important;
+    padding-bottom: 0.75rem !important;
     max-width: 1120px;
 }
 .stAppDeployButton, [data-testid="stAppDeployButton"] {
     display: none !important;
+}
+[data-testid="stSidebar"][aria-expanded="true"] {
+    min-width: 264px !important;
+    max-width: 288px !important;
+}
+[data-testid="stSidebarHeader"] {
+    padding-bottom: 0.2rem !important;
+    min-height: 2.5rem !important;
+}
+[data-testid="stSidebarUserContent"] {
+    padding: 0.2rem 0.85rem 0.75rem 0.85rem !important;
+}
+[data-testid="stSidebar"] hr {
+    margin: 0.4rem 0 !important;
+}
+[data-testid="stSidebar"] [role="radiogroup"] {
+    gap: 2px !important;
+}
+[data-testid="stSidebar"] [role="radiogroup"] label {
+    padding: 0.30rem 0.55rem !important;
+    border-radius: 0.45rem !important;
+    border-left: 3px solid transparent !important;
+    margin: 0 !important;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+[data-testid="stSidebar"] [role="radiogroup"] label:hover {
+    background: rgba(148, 163, 184, 0.12) !important;
+}
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
+    background: rgba(59, 130, 246, 0.16) !important;
+    border-left-color: #3B82F6 !important;
+    font-weight: 600 !important;
+}
+[data-testid="stSidebar"] [role="radiogroup"] label > div:first-child {
+    display: none !important;
+}
+.st-key-hwgpt_chat_header {
+    padding-bottom: 0.35rem !important;
+    margin-bottom: 0.25rem !important;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.20) !important;
+}
+.st-key-hwgpt_chat_scroll {
+    height: calc(100dvh - 200px) !important;
+    max-height: calc(100dvh - 200px) !important;
+    min-height: 260px !important;
+    overflow-y: auto !important;
+    padding-right: 0.45rem !important;
+    padding-bottom: 1.5rem !important;
+}
+@media (max-width: 768px) {
+    .st-key-hwgpt_chat_scroll {
+        height: calc(100dvh - 210px) !important;
+        max-height: calc(100dvh - 210px) !important;
+    }
+}
+[data-testid="stText"], [data-testid="stText"] > div, [data-testid="stText"] pre {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    font-family: inherit !important;
 }
 .hwgpt-badge {
     display: inline-block;
@@ -37,35 +106,51 @@ STATIC_UI_CSS: str = """
     flex-direction: column;
     align-items: center;
     text-align: center;
-    padding: 1.0rem 0.5rem 0.5rem 0.5rem;
+    padding: 0.65rem 0.5rem 0.4rem 0.5rem;
 }
 .hwgpt-hero-title {
-    margin-top: 0.5rem;
-    font-size: 1.65rem;
+    margin-top: 0.45rem;
+    font-size: 1.55rem;
     font-weight: 700;
 }
 .hwgpt-hero-sub {
     opacity: 0.84;
     max-width: 620px;
-    font-size: 0.95rem;
+    font-size: 0.93rem;
     margin-top: 0.25rem;
+}
+.hwgpt-header-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+.hwgpt-header-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+.hwgpt-header-sub {
+    font-size: 0.80rem;
+    opacity: 0.78;
 }
 .hwgpt-user-label {
     text-align: right;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     opacity: 0.72;
-    margin-bottom: 0.15rem;
+    margin-bottom: 0.1rem;
 }
 .hwgpt-footer {
-    margin-top: 1.5rem;
-    padding-top: 0.75rem;
+    margin-top: 1.25rem;
+    padding-top: 0.65rem;
     border-top: 1px solid rgba(148, 163, 184, 0.22);
     font-size: 0.80rem;
     opacity: 0.84;
 }
 .hwgpt-sb-logo svg {
-    width: 38px !important;
-    height: 38px !important;
+    width: 36px !important;
+    height: 36px !important;
     display: block;
 }
 [data-testid="stSidebar"] [role="radiogroup"] > *:nth-child(1) p::before { content: "💬  "; }

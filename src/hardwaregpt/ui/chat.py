@@ -6,8 +6,9 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from hardwaregpt.ai.presentation import humanize_scope
 from hardwaregpt.conversation.models import ChatTurnResponse
-from hardwaregpt.ui.assets import HARDWAREGPT_LOGO_SVG
+from hardwaregpt.ui.assets import HARDWAREGPT_FAVICON_DATA_URI, HARDWAREGPT_LOGO_SVG
 from hardwaregpt.ui.components import render_status_banner
 from hardwaregpt.ui.config import UIConfig
 from hardwaregpt.ui.services import HardwareGPTService
@@ -21,10 +22,9 @@ from hardwaregpt.ui.session_state import (
     UIDisplayTurn,
     append_ui_display_turn,
     get_or_create_backend_session,
-    reset_browser_conversation,
     sanitize_display_user_message,
 )
-from hardwaregpt.ui.theme import format_status_indicator, render_safe_plain_block, sanitize_ui_text
+from hardwaregpt.ui.theme import get_package_version, render_safe_plain_block, sanitize_ui_text
 
 SUGGESTED_CARDS: tuple[tuple[str, str], ...] = (
     ("⚙️ Processor & Topology", "Tell me about my CPU"),
@@ -34,6 +34,15 @@ SUGGESTED_CARDS: tuple[tuple[str, str], ...] = (
     ("💾 Virtual & Mounted Storage", "What storage devices are mounted?"),
     ("🛡️ Board & Firmware", "Why are motherboard and BIOS details unavailable?"),
 )
+
+_HUMAN_STATUS_LABELS: dict[str, str] = {
+    "answered": "Verified answer",
+    "partial": "Partial verification",
+    "unavailable": "Unavailable telemetry",
+    "clarification_required": "Clarification needed",
+    "refused": "Policy refusal",
+    "error": "Inspection error",
+}
 
 _ROUTE_BADGES: dict[str, str] = {
     "deterministic": "Deterministic Fast Path (0 LLM calls)",
@@ -58,6 +67,11 @@ def _turn_from_response(
         for t in (env.tool_executions[:8] if env is not None else ())
     )
     used_fallback = bool(env.is_deterministic_fallback) if env is not None else False
+    llm_calls = (
+        int(env.orchestration_metrics.rounds_executed)
+        if env is not None and response.execution_route in ("llm_general", "llm_complex")
+        else 0
+    )
     sanitized_facts = tuple(
         f.model_copy(
             update={
@@ -90,13 +104,15 @@ def _turn_from_response(
         wall_ms=float(response.total_wall_ms),
         created_at_utc=datetime.now(timezone.utc),
         execution_route=response.execution_route,
+        llm_calls=llm_calls,
+        turn_number=response.session_turn_index,
         presentation=response.presentation,
     )
 
 
 def _render_user_bubble(st_module: Any, user_text: str) -> None:
-    """Render user prompt cleanly right-aligned inside a safe literal container."""
-    _pad, col_user = st_module.columns([0.22, 0.78])
+    """Render compact user prompt bubble cleanly right-aligned."""
+    _pad, col_user = st_module.columns([0.34, 0.66])
     with col_user:
         st_module.markdown("<div class='hwgpt-user-label'>You</div>", unsafe_allow_html=True)
         with st_module.container(border=True):
@@ -118,18 +134,23 @@ def _render_structured_body(st_module: Any, turn: UIDisplayTurn, idx: int, *, is
     render_safe_plain_block(st_module, combined, max_len=1650)
 
     if pres.spec_cards:
-        cols = st_module.columns(min(4, len(pres.spec_cards)))
-        for c_idx, card in enumerate(pres.spec_cards):
-            with cols[c_idx % len(cols)]:
-                with st_module.container(border=True):
-                    st_module.caption(sanitize_ui_text(card.label, max_len=80))
-                    val_disp = sanitize_ui_text(
-                        f"{card.value} {card.unit}".strip() if card.unit else card.value,
-                        max_len=160,
-                    )
-                    render_safe_plain_block(st_module, val_disp, max_len=160)
-                    if card.scope_label:
-                        st_module.caption(sanitize_ui_text(card.scope_label, max_len=96))
+        # Adapt column density so long model strings wrap cleanly across desktop/tablet/mobile.
+        has_long_val = any(len(f"{c.value} {c.unit or ''}".strip()) > 22 for c in pres.spec_cards)
+        cols_per_row = 2 if has_long_val else min(3, len(pres.spec_cards))
+        for start in range(0, len(pres.spec_cards), cols_per_row):
+            row_cards = pres.spec_cards[start : start + cols_per_row]
+            cols = st_module.columns(len(row_cards))
+            for c_idx, card in enumerate(row_cards):
+                with cols[c_idx]:
+                    with st_module.container(border=True):
+                        st_module.caption(sanitize_ui_text(card.label, max_len=80))
+                        val_disp = sanitize_ui_text(
+                            f"{card.value} {card.unit}".strip() if card.unit else card.value,
+                            max_len=160,
+                        )
+                        render_safe_plain_block(st_module, val_disp, max_len=160)
+                        if card.scope_label:
+                            st_module.caption(sanitize_ui_text(card.scope_label, max_len=96))
 
     if pres.bullets:
         bullet_block = "\n".join(f"• {sanitize_ui_text(b, max_len=240)}" for b in pres.bullets)
@@ -154,16 +175,19 @@ def _render_structured_body(st_module: Any, turn: UIDisplayTurn, idx: int, *, is
 
     if is_latest and pres.follow_up_suggestions:
         st_module.caption("Suggested follow-ups")
-        f_cols = st_module.columns(len(pres.follow_up_suggestions))
-        for f_idx, f_prompt in enumerate(pres.follow_up_suggestions):
-            clean_fp = sanitize_ui_text(f_prompt, max_len=120)
-            with f_cols[f_idx]:
-                if st_module.button(
-                    clean_fp,
-                    key=f"followup_{idx}_{f_idx}",
-                    width="stretch",
-                ):
-                    queued_follow_up = clean_fp
+        cols_per_row = min(2, len(pres.follow_up_suggestions))
+        for f_start in range(0, len(pres.follow_up_suggestions), cols_per_row):
+            f_slice = pres.follow_up_suggestions[f_start : f_start + cols_per_row]
+            f_cols = st_module.columns(len(f_slice))
+            for f_idx, f_prompt in enumerate(f_slice):
+                clean_fp = sanitize_ui_text(f_prompt, max_len=120)
+                with f_cols[f_idx]:
+                    if st_module.button(
+                        clean_fp,
+                        key=f"followup_{idx}_{f_start + f_idx}",
+                        width="stretch",
+                    ):
+                        queued_follow_up = clean_fp
 
     return queued_follow_up
 
@@ -175,25 +199,23 @@ def _render_single_turn(
     *,
     is_latest: bool,
 ) -> str | None:
-    """Render one right-aligned user bubble + left-aligned grounded assistant card."""
+    """Render one compact right-aligned user bubble + assistant card with microchip avatar."""
     _render_user_bubble(st_module, turn.user_text)
 
     queued_follow_up: str | None = None
-    with st_module.chat_message("assistant"):
-        route_label = _ROUTE_BADGES.get(turn.execution_route, turn.execution_route)
-        badges: list[str] = [format_status_indicator(turn.answer_status), route_label]
+    with st_module.chat_message("assistant", avatar=HARDWAREGPT_FAVICON_DATA_URI):
+        status_label = _HUMAN_STATUS_LABELS.get(turn.answer_status, turn.answer_status.replace("_", " ").capitalize())
+        time_label = f"{turn.wall_ms / 1000.0:.2f} s" if turn.wall_ms >= 1000.0 else f"{turn.wall_ms:.0f} ms"
+        header_parts: list[str] = [status_label]
         if turn.is_historical:
             hist_ts = (
-                turn.historical_timestamp_utc.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                turn.historical_timestamp_utc.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 if turn.historical_timestamp_utc is not None
                 else "earlier turn"
             )
-            badges.append(f"{format_status_indicator('historical')} ({hist_ts})")
-        if turn.is_fallback:
-            badges.append("Deterministic Grounded Fallback")
-        badges.append(f"{turn.wall_ms / 1000.0:.2f}s" if turn.wall_ms >= 1000.0 else f"{turn.wall_ms:.0f} ms")
-
-        st_module.caption(" | ".join(badges))
+            header_parts.append(f"Previous observation ({hist_ts})")
+        header_parts.append(time_label)
+        st_module.caption(" • ".join(header_parts))
 
         if turn.is_historical:
             hist_note = (
@@ -222,13 +244,23 @@ def _render_single_turn(
                 for item in turn.warnings:
                     render_safe_plain_block(st_module, f"• {item}", max_len=360)
 
-        with st_module.expander(f"Verified Evidence & Provenance ({len(turn.verified_facts)} facts)", expanded=False):
-            meta_line = f"Topic: {turn.resolved_topic}"
-            if turn.tools_executed:
-                meta_line += f" | Tools: {', '.join(turn.tools_executed)}"
+        route_label = _ROUTE_BADGES.get(turn.execution_route, turn.execution_route)
+        with st_module.expander("Response Diagnostics", expanded=False):
+            diag_lines = [
+                f"Turn: {turn.turn_number if turn.turn_number is not None else idx + 1}",
+                f"Active topic: {turn.resolved_topic}",
+                f"Execution route: {route_label}",
+                f"LLM calls: {turn.llm_calls}",
+                f"Response time: {time_label}",
+                f"Tools executed: {', '.join(turn.tools_executed) if turn.tools_executed else 'none'}",
+                f"Grounded fallback used: {'yes' if turn.is_fallback else 'no'}",
+            ]
             if turn.hardware_scopes:
-                meta_line += f" | Internal Scopes: {', '.join(turn.hardware_scopes)}"
-            st_module.caption(meta_line)
+                human_scopes = [humanize_scope(s) for s in turn.hardware_scopes]
+                diag_lines.append(f"Hardware scopes: {', '.join(human_scopes)}")
+            render_safe_plain_block(st_module, "\n".join(diag_lines), max_len=600)
+
+        with st_module.expander(f"Verified Evidence & Provenance ({len(turn.verified_facts)} facts)", expanded=False):
             if not turn.verified_facts:
                 st_module.caption("No device-specific evidence facts attached to this response.")
             else:
@@ -287,7 +319,7 @@ def _execute_pending_submission(
     session_handle = get_or_create_backend_session(session_state, service=service)
     token = pending_token or f"sub-fallback-{uuid.uuid4().hex[:10]}"
 
-    with st_module.chat_message("assistant"):
+    with st_module.chat_message("assistant", avatar=HARDWAREGPT_FAVICON_DATA_URI):
         with st_module.spinner(
             "Inspecting approved hardware telemetry / processing local assistant response..."
         ):
@@ -323,8 +355,8 @@ def render_ai_assistant_page(
     session_state: Any,
     config: UIConfig,
 ) -> None:
-    """Render welcome screen or active conversation mode cleanly."""
-    session_handle = get_or_create_backend_session(session_state, service=service)
+    """Render 4-region ChatGPT-style interface: compact fixed header, scrollable chat, bottom input."""
+    get_or_create_backend_session(session_state, service=service)
     health = service.get_ollama_status(force=False)
     turns: list[UIDisplayTurn] = list(session_state.get(KEY_DISPLAY_TURNS, ()))
     pending_prompt = session_state.get(KEY_PENDING_PROMPT)
@@ -332,102 +364,99 @@ def render_ai_assistant_page(
     is_busy = bool(session_state.get(KEY_IN_FLIGHT, False) or pending_prompt)
 
     in_conversation_mode = bool(turns) or bool(pending_prompt)
-
     queued_question: str | None = None
+    pkg_ver = get_package_version()
+    model_name = sanitize_ui_text(health.model, max_len=48)
+    status_tag = f"Local AI ({model_name})" if health.healthy else "Deterministic Mode (Ollama offline)"
 
-    if not in_conversation_mode:
-        # Welcome Mode (only when no turns exist and no submission is in-flight)
+    # Region 2: Persistent compact header (no duplicate New Chat / Reset Memory buttons)
+    with st_module.container(key="hwgpt_chat_header", border=False):
         st_module.markdown(
-            f"<div class='hwgpt-hero'>{HARDWAREGPT_LOGO_SVG}"
-            "<div class='hwgpt-hero-title'>How can I help with your hardware?</div>"
-            "<div class='hwgpt-hero-sub'>Read-only Linux & WSL2 hardware assistant. "
-            "Hardware lookups execute deterministically in milliseconds; deeper explanations run locally via Ollama.</div>"
+            "<div class='hwgpt-header-row'>"
+            "<div class='hwgpt-header-title'>HardwareGPT Assistant</div>"
+            f"<div class='hwgpt-header-sub'>v{pkg_ver} • {status_tag} • Read-only (no sudo)</div>"
             "</div>",
             unsafe_allow_html=True,
         )
 
-        if not health.healthy:
-            render_status_banner(
-                st_module,
-                "offline",
-                detail=(
-                    f"Ollama at {health.endpoint} is offline. "
-                    "Deterministic hardware questions & Hardware Dashboard tabs still work offline."
-                ),
-            )
-
+    # Region 3: Independently scrollable conversation container (scrolls without hiding header or sidebar)
+    scroll_box = st_module.container(
+        key="hwgpt_chat_scroll",
+        height=540,
+        border=False,
+        autoscroll=True,
+    )
+    pending_slot: Any = None
+    with scroll_box:
         last_note = session_state.get(KEY_LAST_STATUS_NOTE)
         if isinstance(last_note, str) and last_note:
             st_module.info(sanitize_ui_text(last_note, max_len=400))
 
-        st_module.caption("Suggested hardware questions")
-        cols = st_module.columns(2)
-        for idx, (category_label, prompt) in enumerate(SUGGESTED_CARDS):
-            with cols[idx % 2]:
-                with st_module.container(border=True):
-                    st_module.caption(category_label)
-                    if st_module.button(
-                        prompt,
-                        key=f"suggested_q_{idx}",
-                        disabled=is_busy,
-                        width="stretch",
-                    ):
-                        queued_question = prompt
-    else:
-        # Active Conversation Mode: compact header only, welcome & suggested cards hidden
-        ctx = service.get_session_context_view(session_handle)
-        topic_label = ctx.active_topic if ctx and ctx.active_topic else "none"
-        h_left, h_mid, h_right = st_module.columns([2.2, 0.9, 0.9])
-        with h_left:
-            st_module.markdown("#### HardwareGPT Assistant")
-            st_module.caption(
-                f"Turns: {ctx.turn_count if ctx else len(turns)} | Active topic: {topic_label}"
-                + (
-                    ""
-                    if health.healthy
-                    else " | [OFFLINE LLM — deterministic tools active]"
+        if not in_conversation_mode:
+            st_module.markdown(
+                f"<div class='hwgpt-hero'>{HARDWAREGPT_LOGO_SVG}"
+                "<div class='hwgpt-hero-title'>How can I help with your hardware?</div>"
+                "<div class='hwgpt-hero-sub'>Read-only Linux & WSL2 hardware assistant. "
+                "Hardware lookups execute deterministically in milliseconds; deeper explanations run locally via Ollama.</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+            if not health.healthy:
+                render_status_banner(
+                    st_module,
+                    "offline",
+                    detail=(
+                        f"Ollama at {health.endpoint} is offline. "
+                        "Deterministic hardware questions & Hardware Dashboard tabs still work offline."
+                    ),
                 )
-            )
-        with h_mid:
-            if st_module.button("New Conversation", key="chat_new_btn", disabled=is_busy, width="stretch"):
-                reset_browser_conversation(session_state, service=service, new_session=True)
-                session_state[KEY_LAST_STATUS_NOTE] = None
-                st_module.rerun()
-        with h_right:
-            if st_module.button("Reset Memory", key="chat_reset_btn", disabled=is_busy, width="stretch"):
-                reset_browser_conversation(session_state, service=service, new_session=False)
-                session_state[KEY_LAST_STATUS_NOTE] = "Conversation memory cleared (in-memory only)."
-                st_module.rerun()
 
-        last_note = session_state.get(KEY_LAST_STATUS_NOTE)
-        if isinstance(last_note, str) and last_note:
-            st_module.info(sanitize_ui_text(last_note, max_len=400))
+            st_module.caption("Suggested hardware questions")
+            cols = st_module.columns(2)
+            for idx, (category_label, prompt) in enumerate(SUGGESTED_CARDS):
+                with cols[idx % 2]:
+                    with st_module.container(border=True):
+                        st_module.caption(category_label)
+                        if st_module.button(
+                            prompt,
+                            key=f"suggested_q_{idx}",
+                            disabled=is_busy,
+                            width="stretch",
+                        ):
+                            queued_question = prompt
+        else:
+            for idx, turn in enumerate(turns):
+                fu = _render_single_turn(
+                    st_module,
+                    turn,
+                    idx,
+                    is_latest=(idx == len(turns) - 1 and not pending_prompt),
+                )
+                if fu and not is_busy:
+                    queued_question = fu
 
-        for idx, turn in enumerate(turns):
-            fu = _render_single_turn(
-                st_module,
-                turn,
-                idx,
-                is_latest=(idx == len(turns) - 1 and not pending_prompt),
-            )
-            if fu and not is_busy:
-                queued_question = fu
+            pending_slot = st_module.empty()
+            # Keep comfortable bottom clearance inside scrollable area above bottom chat input
+            st_module.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
 
+    # Region 4: Bottom-docked chat input outside the scrollable conversation container
     user_input = st_module.chat_input(
         "Ask about your CPU, RAM, storage, GPU, motherboard, BIOS, or WSL2 environment...",
         key="ai_chat_input",
         disabled=is_busy,
     )
 
-    if isinstance(pending_prompt, str) and pending_prompt:
-        _execute_pending_submission(
-            st_module,
-            pending_prompt=pending_prompt,
-            pending_token=pending_token if isinstance(pending_token, str) else None,
-            service=service,
-            session_state=session_state,
-            config=config,
-        )
+    if isinstance(pending_prompt, str) and pending_prompt and pending_slot is not None:
+        with pending_slot.container():
+            _execute_pending_submission(
+                st_module,
+                pending_prompt=pending_prompt,
+                pending_token=pending_token if isinstance(pending_token, str) else None,
+                service=service,
+                session_state=session_state,
+                config=config,
+            )
         return
 
     chosen_prompt = queued_question or user_input

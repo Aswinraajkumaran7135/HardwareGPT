@@ -48,6 +48,8 @@ class UIDisplayTurn(BaseModel):
     wall_ms: float = 0.0
     created_at_utc: datetime
     execution_route: ExecutionRoute = "llm_complex"
+    llm_calls: int = 0
+    turn_number: int | None = None
     presentation: StructuredAnswerPresentation | None = None
 
 

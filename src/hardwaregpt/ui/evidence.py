@@ -37,16 +37,16 @@ def format_byte_size_pair(size: NormalizedByteSize | None, *, fallback: str = "U
     elif size.binary_mib is not None:
         primary = f"{size.binary_mib:.1f} MiB"
     else:
-        primary = f"{size.bytes} B"
+        primary = f"{size.raw_bytes} B"
 
     if size.decimal_gb is not None and size.decimal_gb >= 0.1:
         decimal = f"{size.decimal_gb:.2f} GB"
     elif size.decimal_mb is not None:
         decimal = f"{size.decimal_mb:.1f} MB"
     else:
-        decimal = f"{size.bytes} B"
+        decimal = f"{size.raw_bytes} B"
 
-    return f"{primary} ({decimal}, {size.bytes:,} bytes)"
+    return f"{primary} ({decimal}, {size.raw_bytes:,} bytes)"
 
 
 def summarize_gpu_presence(gpu: NormalizedGpu) -> tuple[str, str]:

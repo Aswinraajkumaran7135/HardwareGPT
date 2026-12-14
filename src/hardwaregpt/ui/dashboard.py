@@ -189,13 +189,13 @@ def render_memory_page(
         limitations=mem.limitations,
     )
     ram_pct = (
-        f"{mem.ram_utilization.percent:.1f}% ({mem.ram_utilization.status})"
-        if mem.ram_utilization is not None
+        f"{mem.ram_utilization.percent:.1f}% ({'verified' if mem.ram_utilization.is_consistent else mem.ram_utilization.inconsistency_note or 'inconsistent'})"
+        if mem.ram_utilization is not None and mem.ram_utilization.percent is not None
         else "Unavailable"
     )
     swap_pct = (
-        f"{mem.swap_utilization.percent:.1f}% ({mem.swap_utilization.status})"
-        if mem.swap_utilization is not None
+        f"{mem.swap_utilization.percent:.1f}% ({'verified' if mem.swap_utilization.is_consistent else mem.swap_utilization.inconsistency_note or 'inconsistent'})"
+        if mem.swap_utilization is not None and mem.swap_utilization.percent is not None
         else "Unavailable"
     )
     render_kv_cards(
@@ -235,7 +235,7 @@ def render_memory_page(
                 "Slot": format_optional_text(m.slot),
                 "Type": format_optional_text(m.memory_type),
                 "Size": format_byte_size_pair(m.size),
-                "Speed": f"{m.transfer_rate.mt_s} MT/s" if m.transfer_rate and m.transfer_rate.mt_s else "Unavailable",
+                "Speed": f"{m.transfer_rate.mts} MT/s" if m.transfer_rate and m.transfer_rate.mts else "Unavailable",
                 "Manufacturer": format_optional_text(m.manufacturer),
             }
             for m in mem_hw.modules
@@ -309,7 +309,7 @@ def render_storage_page(
                 "Classification": sanitize_ui_text(fs.classification, max_len=64),
                 "Size": format_byte_size_pair(fs.size),
                 "Available": format_byte_size_pair(fs.available),
-                "Utilization": f"{fs.utilization.percent:.1f}%",
+                "Utilization": f"{fs.utilization.percent:.1f}%" if fs.utilization.percent is not None else "Unavailable",
             }
             for fs in storage.filesystems
         ]

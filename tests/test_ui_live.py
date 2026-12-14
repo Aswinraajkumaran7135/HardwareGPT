@@ -77,8 +77,8 @@ def test_live_ui_apptest_real_ollama_multiturn_and_reset() -> None:
     rendered3 = " ".join(t.value for t in at.text)
     assert "GiB" in rendered3 or "RAM" in rendered3
 
-    # Reset clears UI display turns
-    reset_btn = [b for b in at.button if b.key == "chat_reset_btn"][0]
+    # Sidebar Reset Memory clears UI display turns (header duplicates removed)
+    reset_btn = [b for b in at.sidebar.button if b.key == "sidebar_reset_btn"][0]
     reset_btn.click().run()
     assert not at.exception
     assert len(at.session_state["_hwgpt_ui_turns"]) == 0
